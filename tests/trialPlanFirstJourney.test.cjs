@@ -31,15 +31,15 @@ const U = "00000000-0000-4000-8000-000000000021";
 // the real handlers, and a handler reads the real clock (Date.now(), new Date()), as it should. The account, Stripe's
 // events and the app's own calls in this file are all dated from NOW. So once the real date passed this trial's end
 // (November 28, 2026) the status answered, correctly, that the trial was over: J7 and J8 no longer held and J9 stopped
-// the file (chargeDateLabel(null)). The clock is pinned to NOW for everything this file loads, as
+// the file (chargeDateLabel(null)). The clock is pinned to NOW for every check and every handler call, as
 // tests/meetDebtPairs.test.cjs pins its own: the journey happens on November 14, 2026, whatever day the test runs. The
-// real Date comes back when the suite ends (the finally below).
+// pin is the first line of the try below, and its finally puts the real Date back, so an error anywhere cannot leave
+// the clock pinned. Nothing before that try reads the clock: the modules it imports read none while they load.
 const RealDate = Date;
 class PinnedDate extends RealDate {
   constructor(...a) { super(...(a.length ? a : [NOW])); }
   static now() { return NOW; }
 }
-global.Date = PinnedDate;
 
 // ONE TIME ZONE for the charge date labels (J5, J9). chargeDateLabel says the date in the device's own time zone, as
 // the app means it to (src/lib/trialPlanFirst.js). Pinning the moment is not enough for that: the same moment is
@@ -86,6 +86,7 @@ const newAccount = () => ({ __users: { [U]: { email: "new.household@example.ca",
   const client = await import(path.join(REPO, "src", "lib", "planFromProfile.js"));
   const base = { BILLING_ENABLED: "true", STRIPE_WEBHOOK_SECRET: "whsec_journey", STRIPE_PRICE_MONTHLY_CAD: "price_monthly_1199", STRIPE_PRICE_ANNUAL_CAD: "price_annual_9999", STRIPE_PRICE_FOUNDING_ANNUAL_CAD: "price_founding_7999" };
   try {
+    global.Date = PinnedDate;
     // ── the order of the screens in the app ─────────────────────────────────────────────────────────
     const at = (s) => APP.indexOf(s);
     const order = [at("if(!onboarded)return <><Onboarding"), at("if(!firstVisitDone&&appData&&!appData.demo)return <><FirstVisitScreen"), at("if(plansRequired && firstVisitDone){"), at("if(showUpgrade && billingUi.show)return <UpgradeScreen")];

@@ -15,19 +15,19 @@ const { loadApp, textOf, describe, REPO } = require("./_renderApp.cjs");
 // last pay is dated the day before "today", and Activity opens on the current calendar month. So on the 1st of any
 // month that deposit is in last month: the screen reads "+$0 in", as it should, with no payroll row, and 1a failed all
 // that day. This file is about the thousands separator, not the date, so the clock is pinned to the middle of a month
-// for the fixture and the screen alike, as tests/meetDebtPairs.test.cjs pins its own. The real Date comes back when the
-// suite ends (the finally below).
+// for the fixture and the screen alike, as tests/meetDebtPairs.test.cjs pins its own. The pin is the first line of the
+// try below, and its finally puts the real Date back, so an error anywhere cannot leave the clock pinned.
 const RealDate = Date;
 const FIXED = new RealDate("2026-11-18T12:00:00").getTime();
 class PinnedDate extends RealDate {
   constructor(...a) { super(...(a.length ? a : [FIXED])); }
   static now() { return FIXED; }
 }
-global.Date = PinnedDate;
 
 (async () => {
   const t = create();
   try {
+    global.Date = PinnedDate;
     const D = await import("../src/lib/demoFixture.js");
     const { formatNumber } = await import("../src/lib/format.js");
     let A = {};
