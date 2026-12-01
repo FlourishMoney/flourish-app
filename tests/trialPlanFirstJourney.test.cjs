@@ -27,6 +27,19 @@ const SINCE = "2026-11-13T15:00:00Z";
 const NOW = Date.parse("2026-11-14T16:00:00Z");
 const U = "00000000-0000-4000-8000-000000000021";
 
+// ONE CLOCK (2026-12-01). billing.js and stripe-webhook.js are the real handlers, and a handler reads the real clock
+// (Date.now(), new Date()), as it should. The account, Stripe's events and the app's own calls in this file are all
+// dated from NOW. So once the real date passed this trial's end (November 28, 2026) the status answered, correctly,
+// that the trial was over: J7 and J8 no longer held and J9 stopped the file (chargeDateLabel(null)). The clock is
+// pinned to NOW for everything this file loads, as tests/meetDebtPairs.test.cjs pins its own: the journey happens on
+// November 14, 2026, whatever day the test runs.
+const RealDate = Date;
+class PinnedDate extends RealDate {
+  constructor(...a) { super(...(a.length ? a : [NOW])); }
+  static now() { return NOW; }
+}
+global.Date = PinnedDate;
+
 function load(modPath, admin, stripeCalls) {
   for (const k of Object.keys(require.cache)) if (k.includes("/netlify/functions/")) delete require.cache[k];
   const real = require(AUTH);
