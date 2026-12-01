@@ -27,18 +27,30 @@ const SINCE = "2026-11-13T15:00:00Z";
 const NOW = Date.parse("2026-11-14T16:00:00Z");
 const U = "00000000-0000-4000-8000-000000000021";
 
-// ONE CLOCK (2026-12-01). billing.js and stripe-webhook.js are the real handlers, and a handler reads the real clock
-// (Date.now(), new Date()), as it should. The account, Stripe's events and the app's own calls in this file are all
-// dated from NOW. So once the real date passed this trial's end (November 28, 2026) the status answered, correctly,
-// that the trial was over: J7 and J8 no longer held and J9 stopped the file (chargeDateLabel(null)). The clock is
-// pinned to NOW for everything this file loads, as tests/meetDebtPairs.test.cjs pins its own: the journey happens on
-// November 14, 2026, whatever day the test runs.
+// ONE CLOCK (written 2026-12-01; the pinned moment is NOW, 2026-11-14 16:00 UTC). billing.js and stripe-webhook.js are
+// the real handlers, and a handler reads the real clock (Date.now(), new Date()), as it should. The account, Stripe's
+// events and the app's own calls in this file are all dated from NOW. So once the real date passed this trial's end
+// (November 28, 2026) the status answered, correctly, that the trial was over: J7 and J8 no longer held and J9 stopped
+// the file (chargeDateLabel(null)). The clock is pinned to NOW for everything this file loads, as
+// tests/meetDebtPairs.test.cjs pins its own: the journey happens on November 14, 2026, whatever day the test runs. The
+// real Date comes back when the suite ends (the finally below).
 const RealDate = Date;
 class PinnedDate extends RealDate {
   constructor(...a) { super(...(a.length ? a : [NOW])); }
   static now() { return NOW; }
 }
 global.Date = PinnedDate;
+
+// ONE TIME ZONE for the charge date labels (J5, J9). chargeDateLabel says the date in the device's own time zone, as
+// the app means it to (src/lib/trialPlanFirst.js). Pinning the moment is not enough for that: the same moment is
+// November 28 in Toronto and November 29 in Tokyo, so J5 and J9 failed on a machine far east of UTC. The labels are
+// worked out in America/Toronto, and the zone the process had is put back straight after (Node applies a change to
+// process.env.TZ at once, to Date and to Intl).
+function inToronto(fn) {
+  const had = process.env.TZ;
+  process.env.TZ = "America/Toronto";
+  try { return fn(); } finally { if (had === undefined) delete process.env.TZ; else process.env.TZ = had; }
+}
 
 function load(modPath, admin, stripeCalls) {
   for (const k of Object.keys(require.cache)) if (k.includes("/netlify/functions/")) delete require.cache[k];
@@ -90,7 +102,7 @@ const newAccount = () => ({ __users: { [U]: { email: "new.household@example.ca",
     const ui = vis.billingUiState({ status: st.body, native: false, paid: st.body.paid === true });
     t.eq(lib.plansFirstStage({ tpf, paid: st.body.paid === true, profilePlan, canSell: ui.show }), "required", "J4 after the first number: the plans come first, and cannot be closed");
     const plan = vis.offeredPlans({ status: st.body }).find((p) => p.key === "monthly");
-    const d = lib.trialDisclosure({ platform: "web", eligible: tpf.web_trial_eligible === true, price: plan.price, planKey: "monthly", now: NOW, words: W.trialWords });
+    const d = inToronto(() => lib.trialDisclosure({ platform: "web", eligible: tpf.web_trial_eligible === true, price: plan.price, planKey: "monthly", now: NOW, words: W.trialWords }));
     t.eq(d.lines.slice(0, 3), ["14 days free", "Then $11.99 a month, renewing until you cancel.", "First charge: November 28, 2026"], "J5 Monthly says, above its button: 14 days free, then $11.99 a month, first charge November 28, 2026");
     const co = await call(admin, stripe, { action: "create_checkout_session", plan_key: "monthly", trial: d.claim });
     const session = stripe.filter((c) => c[1] === "/checkout/sessions").pop()[2];
@@ -103,7 +115,7 @@ const newAccount = () => ({ __users: { [U]: { email: "new.household@example.ca",
     const after = lib.trialPlanFirstOf(st.body);
     t.eq([st.body.paid, after.trialing, after.trial_ends], [true, true, new Date((T + 14 * 86400) * 1000).toISOString()], "J7 Stripe's trial has started: the household has full access, trialing, with the trial's end");
     t.eq(lib.plansFirstStage({ tpf: after, paid: st.body.paid === true, profilePlan, canSell: true }), null, "J8 …and the app opens");
-    t.eq(W.trialWords("trialfirst-chip", { date: lib.chargeDateLabel(lib.chipChargeDate("web", after.trial_ends)) }), "Free trial. First charge November 28, 2026", "J9 …with the first charge's date on the chip, from Stripe's own trial end");
+    t.eq(W.trialWords("trialfirst-chip", { date: inToronto(() => lib.chargeDateLabel(lib.chipChargeDate("web", after.trial_ends))) }), "Free trial. First charge November 28, 2026", "J9 …with the first charge's date on the chip, from Stripe's own trial end");
 
     // ── the switch off: the same account, the same calls ────────────────────────────────────────────
     for (const k of ["TRIAL_PLAN_FIRST", "TRIAL_PLAN_FIRST_SINCE"]) delete process.env[k];
@@ -125,6 +137,7 @@ const newAccount = () => ({ __users: { [U]: { email: "new.household@example.ca",
   } finally {
     console.error = realError;
     process.env = saved;
+    global.Date = RealDate;
   }
   t.summary("trialPlanFirstJourney.test");
 })();
