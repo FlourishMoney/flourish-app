@@ -100,7 +100,12 @@ const path = require("path");
 
   // ── 6. The engines resolve through it ────────────────────────────────────────────────────────
   {
-    const now = new Date(), day = now.toISOString().slice(0, 10);
+    // The charge is dated on the engine's own calendar (2026-12-01). cashFlow reads a transaction's date as a local day
+    // and keeps it when that day is in the local month of `now`. toISOString() gave the UTC day, which west of UTC is
+    // already next month on the last evening of a month (and east of UTC is still last month on the first morning),
+    // so the charge fell outside the month and 6a and 6d read 0.
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const data = { transactions: [{ id: "t1", name: "Hydro One", amount: 95, cat: "Shopping", date: day }],
                    incomes: [], bills: [], debts: [], accounts: [] };
     const spend = (ov) => FinancialCalcEngine.cashFlow(data, ov, now).monthlySpend;
