@@ -5342,7 +5342,8 @@ async function backgroundRefresh(isPremium, setAppData, fullResync = false, opts
       .filter(r => r.status === "fulfilled")
       .flatMap(r => r.value.removed || []);
     const normalisedTxns = normaliseTxns(allRawTxns);
-    const enrichedTxns = await enrichTxns(normalisedTxns, [], rawFreshAccounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
+    // CAPACITOR-Z: the stored transactions, so a full re-read does not send what Enrich already answered for.
+    const enrichedTxns = await enrichTxns(normalisedTxns, Array.isArray(opts.existingTxns) ? opts.existingTxns : [], rawFreshAccounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
     const answeredAt = new Date().toISOString(); // balance-truth: when the bank answered for this round's accounts
 
     setAppData(prev => {
@@ -19930,7 +19931,7 @@ export default function FlourishApp(){
       // Only show shimmer if we're actually going to refresh
       const willRefresh = items.length > 0 && (forced || Date.now()-lastFetch >= THIRTY_MIN); // Sprint Z2 #16: no plan gate in v1
       if(willRefresh) setIsRefreshing(true);
-      const learned = await backgroundRefresh(isPremium, setAppData, (appData?.transactions?.length||0)===0 || isFullSyncStale(), { items, force: forced });
+      const learned = await backgroundRefresh(isPremium, setAppData, (appData?.transactions?.length||0)===0 || isFullSyncStale(), { items, force: forced, existingTxns: appData?.transactions || [] });
       // Who needs a fresh sign-in: what the server recorded, plus what Plaid said this round, minus every bank that
       // answered this round.
       const bankOf = new Map(items.map(it => [it.item_id, it.institution_name || null]));

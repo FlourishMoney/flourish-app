@@ -931,48 +931,83 @@ export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, j
       .map(a => a.id)
   );
 
-  // Build set of already-enriched txn ids from existing data
-  const alreadyEnriched = new Set(
-    (existingTxns || []).filter(t => t.enriched).map(t => t.id)
-  );
+  // Transactions already stored that Enrich has answered for: enriched, or tried and given nothing back
+  // (CAPACITOR-Z, 2026-12-03). They are not sent again. A full re-read from the bank brings them back as fresh
+  // raw copies, and the refresh's merge (mergeById) lets the fresh copy win, so what Enrich gave them is
+  // carried onto the fresh copy here. Only the Enrich fields are carried; amount, date and the rest stay fresh.
+  const answered = new Map();
+  (existingTxns || []).forEach(t => { if (t && t.id && (t.enriched || t.enrichTried)) answered.set(t.id, t); });
 
-  // Eligible txns: Plaid-backed account, not pending, not already enriched
+  // Eligible txns: Plaid-backed account, not pending, not already answered for
   const eligible = newTxns.filter(t =>
     plaidAccountIds.has(t.account_id) &&
     !t.pending &&
-    !alreadyEnriched.has(t.id)
+    !answered.has(t.id)
   );
 
-  if (eligible.length === 0) return newTxns;
+  const carryForward = t => {
+    const prev = answered.get(t.id);
+    if (!prev) return t;
+    if (!prev.enriched) return { ...t, enrichTried: true };
+    return {
+      ...t,
+      name: prev.name || t.name,
+      logo: prev.logo || t.logo,
+      enriched: true,
+      enrichCategory: prev.enrichCategory ?? null,
+      enrichCategoryDetailed: prev.enrichCategoryDetailed ?? null,
+      enrichLocation: prev.enrichLocation ?? null,
+    };
+  };
 
-  try {
-    const resp = await callPlaidFn("enrich_transactions", { transactions: eligible }, { jwt });
-    const enrichedById = new Map();
-    (resp.enriched || []).forEach(e => enrichedById.set(e.id, e));
+  if (eligible.length === 0) return answered.size ? newTxns.map(carryForward) : newTxns;
 
-    // Merge enriched fields back into newTxns by id
-    return newTxns.map(t => {
-      const e = enrichedById.get(t.id);
-      if (!e) return t; // not enriched (manual, pending, or no enrichment returned)
-      return {
-        ...t,
-        name: e.name || t.name,
-        logo: e.logo || t.logo,
-        // Keep original cat for now (user overrides via getEffCat take precedence).
-        // Enrich category metadata stored separately for future use.
-        enriched: true,
-        enrichCategory: e.category_primary || null,
-        enrichCategoryDetailed: e.category_detailed || null,
-        enrichLocation: e.location_city ? `${e.location_city}, ${e.location_region || ""}`.trim() : null,
-      };
-    });
-  } catch (err) {
-    // Non-critical: enrichment failed, return original txns. Report via the injected reporter (if
-    // provided) — keeps this trust-layer file dependency-free (no direct Sentry import). Sprint Z #10.
-    console.warn("Enrich call failed:", err?.message || err);
-    if (typeof onError === "function") { try { onError(err); } catch {} }
-    return newTxns;
+  // CAPACITOR-Z (Sentry, 2026-12-03): the whole list went in ONE request, each transaction with every field it
+  // carries (~320 characters). Past ~620 transactions the body passed plaid.js's 200,000-character guard, the
+  // server answered 413 "Request too large", and a large household got no clean names or logos at all. Now only
+  // the four fields the server reads are sent, ENRICH_BATCH at a time (Plaid's own limit per call), one batch
+  // after another. A batch that fails is reported once and its transactions stay exactly as they came; the
+  // other batches' results are kept. Only a batch that answered marks its transactions as tried.
+  const ENRICH_BATCH = 100;
+  const enrichedById = new Map();
+  const triedIds = new Set();
+  let firstError = null;
+  for (let i = 0; i < eligible.length; i += ENRICH_BATCH) {
+    const batch = eligible.slice(i, i + ENRICH_BATCH).map(t => ({ id: t.id, name: t.name, amount: t.amount, currency: t.currency }));
+    try {
+      const resp = await callPlaidFn("enrich_transactions", { transactions: batch }, { jwt });
+      (resp?.enriched || []).forEach(e => { if (e && e.id != null) enrichedById.set(e.id, e); });
+      batch.forEach(b => triedIds.add(b.id));
+    } catch (err) {
+      if (!firstError) firstError = err;
+    }
   }
+  if (firstError) {
+    // Non-critical: those transactions keep their bank names. Reported once per run via the injected reporter
+    // (if provided), which keeps this trust-layer file dependency-free (no direct Sentry import). Sprint Z #10.
+    console.warn("Enrich call failed:", firstError?.message || firstError);
+    if (typeof onError === "function") { try { onError(firstError); } catch {} }
+  }
+
+  // Merge enriched fields back into newTxns by id. Every transaction comes back, in the same order.
+  return newTxns.map(t => {
+    const e = enrichedById.get(t.id);
+    if (!e) {
+      if (triedIds.has(t.id)) return { ...t, enrichTried: true }; // Enrich answered, with nothing for it
+      return carryForward(t); // not sent (manual, pending, a failed batch) or answered for before
+    }
+    return {
+      ...t,
+      name: e.name || t.name,
+      logo: e.logo || t.logo,
+      // Keep original cat for now (user overrides via getEffCat take precedence).
+      // Enrich category metadata stored separately for future use.
+      enriched: true,
+      enrichCategory: e.category_primary || null,
+      enrichCategoryDetailed: e.category_detailed || null,
+      enrichLocation: e.location_city ? `${e.location_city}, ${e.location_region || ""}`.trim() : null,
+    };
+  });
 }
 
 // -----------------------------------------------------------------------------
