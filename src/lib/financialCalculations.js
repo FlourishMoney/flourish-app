@@ -920,6 +920,64 @@ export function computeNextDueDate(bill, today = new Date()) {
   return d ? dateToISO(d) : null;
 }
 
+// CAPACITOR-Z (Sentry, 2026-12-03): enrichTxns sent the whole list in ONE request, each transaction with every
+// field it carries (~320 characters). Past ~620 transactions the body passed plaid.js's 200,000-character guard
+// (MAX_BODY_BYTES), the server answered 413 "Request too large", and a large household got no clean names or logos.
+// Requests are now built by SIZE as well as count: at most ENRICH_BATCH_ROWS rows (Plaid's own limit per call) and a
+// body under ENRICH_BODY_LIMIT, measured in UTF-8 bytes of the JSON (never smaller than the server's count), with
+// ENRICH_BODY_RESERVE kept for what callPlaid adds (store_billing). Exported for the tests.
+export const ENRICH_BATCH_ROWS = 100;
+export const ENRICH_BODY_LIMIT = 150000;
+export const ENRICH_BODY_RESERVE = 1000;
+export const ENRICH_NAME_MAX = 300;
+
+// UTF-8 length of a string, counted by hand so this file stays dependency-free (no TextEncoder needed).
+function _utf8Len(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+
+// What is sent for one transaction: the four fields plaid.js reads, the name cut to ENRICH_NAME_MAX characters
+// (whole characters, so an emoji is never split in half).
+export function enrichPayload(t) {
+  const name = typeof t.name === "string" ? Array.from(t.name).slice(0, ENRICH_NAME_MAX).join("") : (t.name ?? null);
+  return { id: t.id, name, amount: t.amount, currency: t.currency };
+}
+
+// The requests for a list of eligible rows: [{ rows: [{ idx, payload }] }] plus the rows too big to send on their
+// own. A batch never holds the same id twice (a repeat goes to a later batch), so each answer maps to one row.
+export function planEnrichBatches(rows) {
+  const envelope = _utf8Len(JSON.stringify({ action: "enrich_transactions", transactions: [] })) + ENRICH_BODY_RESERVE;
+  const batches = [];
+  const tooBig = [];
+  let queue = rows.map(r => ({ ...r, size: _utf8Len(JSON.stringify(r.payload)) + 1 })); // +1: the comma
+  while (queue.length) {
+    const later = [];
+    let cur = null;
+    for (const r of queue) {
+      if (envelope + r.size > ENRICH_BODY_LIMIT) { tooBig.push(r); continue; }
+      if (!cur || cur.rows.length >= ENRICH_BATCH_ROWS || cur.bytes + r.size > ENRICH_BODY_LIMIT) {
+        cur = { rows: [], ids: new Set(), bytes: envelope };
+        batches.push(cur);
+      }
+      if (cur.ids.has(r.payload.id)) { later.push(r); continue; }
+      cur.rows.push(r); cur.ids.add(r.payload.id); cur.bytes += r.size;
+    }
+    queue = later;
+  }
+  return { batches: batches.map(b => ({ rows: b.rows.map(({ idx, payload }) => ({ idx, payload })) })), tooBig: tooBig.map(({ idx, payload }) => ({ idx, payload })) };
+}
+
+// The Enrich fields a row keeps, and the bank's own name and amount they were made from (enrichedFrom).
+const _ENRICH_FIELDS = ["name", "logo", "enriched", "enrichCategory", "enrichCategoryDetailed", "enrichLocation", "enrichedFrom"];
+
 export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, jwt, onError) {
   if (!Array.isArray(newTxns) || newTxns.length === 0) return newTxns || [];
   if (!callPlaidFn) return newTxns;
@@ -931,55 +989,73 @@ export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, j
       .map(a => a.id)
   );
 
-  // Transactions already stored that Enrich has answered for: enriched, or tried and given nothing back
-  // (CAPACITOR-Z, 2026-12-03). They are not sent again. A full re-read from the bank brings them back as fresh
-  // raw copies, and the refresh's merge (mergeById) lets the fresh copy win, so what Enrich gave them is
-  // carried onto the fresh copy here. Only the Enrich fields are carried; amount, date and the rest stay fresh.
-  const answered = new Map();
-  (existingTxns || []).forEach(t => { if (t && t.id && (t.enriched || t.enrichTried)) answered.set(t.id, t); });
-
-  // Eligible txns: Plaid-backed account, not pending, not already answered for
-  const eligible = newTxns.filter(t =>
-    plaidAccountIds.has(t.account_id) &&
-    !t.pending &&
-    !answered.has(t.id)
-  );
-
-  const carryForward = t => {
-    const prev = answered.get(t.id);
-    if (!prev) return t;
-    if (!prev.enriched) return { ...t, enrichTried: true };
-    return {
-      ...t,
-      name: prev.name || t.name,
-      logo: prev.logo || t.logo,
-      enriched: true,
-      enrichCategory: prev.enrichCategory ?? null,
-      enrichCategoryDetailed: prev.enrichCategoryDetailed ?? null,
-      enrichLocation: prev.enrichLocation ?? null,
-    };
+  // Stored rows Enrich already answered for. One is reused only while the bank still sends the SAME name and amount
+  // under that id: a re-read brings rows back as fresh raw copies and the refresh merge (mergeById) lets the fresh
+  // copy win, so the stored Enrich fields are carried onto it. A row the bank corrected (new name or amount, same
+  // id) is sent again. A row stored before enrichedFrom existed cannot be checked, so it is sent again once.
+  const stored = new Map();
+  (existingTxns || []).forEach(t => { if (t && t.id && t.enriched && t.enrichedFrom) stored.set(t.id, t); });
+  const reusable = t => {
+    const prev = stored.get(t.id);
+    return prev && prev.enrichedFrom.name === t.name && Number(prev.enrichedFrom.amount) === Number(t.amount) ? prev : null;
   };
 
-  if (eligible.length === 0) return answered.size ? newTxns.map(carryForward) : newTxns;
+  const out = newTxns.slice();
+  const rows = [];
+  newTxns.forEach((t, idx) => {
+    const prev = reusable(t);
+    if (prev) {
+      const carried = { ...t };
+      _ENRICH_FIELDS.forEach(k => { carried[k] = prev[k] ?? (k === "name" || k === "logo" ? t[k] : null); });
+      out[idx] = carried;
+      return;
+    }
+    // Eligible: Plaid-backed account, not pending
+    if (plaidAccountIds.has(t.account_id) && !t.pending) rows.push({ idx, payload: enrichPayload(t) });
+  });
+  if (rows.length === 0) return stored.size ? out : newTxns;
 
-  // CAPACITOR-Z (Sentry, 2026-12-03): the whole list went in ONE request, each transaction with every field it
-  // carries (~320 characters). Past ~620 transactions the body passed plaid.js's 200,000-character guard, the
-  // server answered 413 "Request too large", and a large household got no clean names or logos at all. Now only
-  // the four fields the server reads are sent, ENRICH_BATCH at a time (Plaid's own limit per call), one batch
-  // after another. A batch that fails is reported once and its transactions stay exactly as they came; the
-  // other batches' results are kept. Only a batch that answered marks its transactions as tried.
-  const ENRICH_BATCH = 100;
-  const enrichedById = new Map();
-  const triedIds = new Set();
+  const { batches, tooBig } = planEnrichBatches(rows);
+  if (tooBig.length) console.warn(`Enrich: ${tooBig.length} transaction(s) too large to send, left as they are`);
+
+  // One batch after another. A batch counts as answered only when the server sends back a real `enriched` array,
+  // and then only the rows of THAT batch whose id is in it take a result. plaid.js answers a real "no match" with a
+  // row for that id (merchant name falling back to the description, no logo), while a Plaid failure on a chunk is
+  // caught there and simply leaves its rows out (still a 200). So a row missing from the answer, an empty array, a
+  // missing array or an error all leave the row as it came, unmarked, to be tried again on a later read. Errors and
+  // missing arrays are reported once per run; an empty array is not (plaid.js already logs the Plaid failure).
   let firstError = null;
-  for (let i = 0; i < eligible.length; i += ENRICH_BATCH) {
-    const batch = eligible.slice(i, i + ENRICH_BATCH).map(t => ({ id: t.id, name: t.name, amount: t.amount, currency: t.currency }));
+  for (const batch of batches) {
+    let resp;
     try {
-      const resp = await callPlaidFn("enrich_transactions", { transactions: batch }, { jwt });
-      (resp?.enriched || []).forEach(e => { if (e && e.id != null) enrichedById.set(e.id, e); });
-      batch.forEach(b => triedIds.add(b.id));
+      resp = await callPlaidFn("enrich_transactions", { transactions: batch.rows.map(r => r.payload) }, { jwt });
     } catch (err) {
       if (!firstError) firstError = err;
+      continue;
+    }
+    if (!resp || !Array.isArray(resp.enriched)) {
+      if (!firstError) firstError = new Error("Enrich answered without an enriched list");
+      continue;
+    }
+    const byId = new Map();
+    resp.enriched.forEach(e => { if (e && e.id != null && !byId.has(e.id)) byId.set(e.id, e); });
+    for (const { idx, payload } of batch.rows) {
+      const e = byId.get(payload.id);
+      if (!e) continue;
+      const t = newTxns[idx];
+      out[idx] = {
+        ...t,
+        // A "no match" comes back with the (cut) name that was sent: the bank's full name stays.
+        name: e.name && e.name !== payload.name ? e.name : t.name,
+        logo: e.logo || t.logo,
+        // Keep original cat for now (user overrides via getEffCat take precedence).
+        // Enrich category metadata stored separately for future use.
+        enriched: true,
+        enrichCategory: e.category_primary || null,
+        enrichCategoryDetailed: e.category_detailed || null,
+        enrichLocation: e.location_city ? `${e.location_city}, ${e.location_region || ""}`.trim() : null,
+        enrichedFrom: { name: t.name ?? null, amount: t.amount ?? null },
+      };
     }
   }
   if (firstError) {
@@ -988,26 +1064,8 @@ export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, j
     console.warn("Enrich call failed:", firstError?.message || firstError);
     if (typeof onError === "function") { try { onError(firstError); } catch {} }
   }
-
-  // Merge enriched fields back into newTxns by id. Every transaction comes back, in the same order.
-  return newTxns.map(t => {
-    const e = enrichedById.get(t.id);
-    if (!e) {
-      if (triedIds.has(t.id)) return { ...t, enrichTried: true }; // Enrich answered, with nothing for it
-      return carryForward(t); // not sent (manual, pending, a failed batch) or answered for before
-    }
-    return {
-      ...t,
-      name: e.name || t.name,
-      logo: e.logo || t.logo,
-      // Keep original cat for now (user overrides via getEffCat take precedence).
-      // Enrich category metadata stored separately for future use.
-      enriched: true,
-      enrichCategory: e.category_primary || null,
-      enrichCategoryDetailed: e.category_detailed || null,
-      enrichLocation: e.location_city ? `${e.location_city}, ${e.location_region || ""}`.trim() : null,
-    };
-  });
+  // Every transaction comes back, in the same order; the input list is not changed.
+  return out;
 }
 
 // -----------------------------------------------------------------------------

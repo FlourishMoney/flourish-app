@@ -19875,10 +19875,13 @@ export default function FlourishApp(){
           _item:itemId||null, // stamped now (couple mode: it leaves with whoever linked it)
         }));
         const transactions = normaliseTxns(txnData.transactions||[]);
-        const enrichedReconnectTxns = await enrichTxns(transactions, [], accounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
-        // Route through the ONE promote path (dedupes by id, derives bankConnected, syncs CC→debts).
         // balance-truth: a NEW bank whose first pull is not done shows "loading your history" until it is.
         const newBank = linkIntentRef.current !== "reconnect";
+        // CAPACITOR-Z round 2: a new bank is enriched in full. A reconnect of the same bank reuses what Enrich gave
+        // its stored transactions, only where the bank still sends the same name and amount (enrichTxns checks).
+        const storedForEnrich = newBank ? [] : (loadState()?.appData?.transactions || []);
+        const enrichedReconnectTxns = await enrichTxns(transactions, storedForEnrich, accounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
+        // Route through the ONE promote path (dedupes by id, derives bankConnected, syncs CC→debts).
         promoteConnectedAccounts(accounts, enrichedReconnectTxns, newBank ? { item_id: itemId, bank: instName, updateStatus: txnFetchFailed ? "NOT_READY" : txnData.updateStatus } : null);
         if (!newBank) setBankSignIn(list => list.filter(x => x.item_id !== itemId));
         // Sprint Z #1: apply removals separately (removed is empty on a fresh item; keeps the contract).
