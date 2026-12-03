@@ -13,6 +13,8 @@
 //   5  reuse: a stored answer is reused only while the bank sends the same name and amount under that id
 //   6  the real backgroundRefresh and its merge, end to end, with a fake server
 //   7  the server guard and the reconnect call site, read from the source
+//   8  round 3: eligible before reuse; the cache also matches account and currency; Enrich's logo kept apart from
+//      the bank's; a reconnect reuses only its own bank's rows (the real enrichLinkedTxns); too-big reported once
 // Synthetic data only.
 // -----------------------------------------------------------------------------
 "use strict";
@@ -238,8 +240,95 @@ const FOUR = JSON.stringify(["amount", "currency", "id", "name"]);
       "7b plaid.js: a failed Plaid chunk is left out of the answer, a no-match row comes back with its description (what 3i and 3l rely on)");
     const APP = read("src", "App.jsx");
     t.ok(/backgroundRefresh\(isPremium, setAppData, [^\n]*existingTxns: appData\?\.transactions \|\| \[\]/.test(APP), "7c the refresh passes the stored transactions");
-    t.ok(/const newBank = linkIntentRef\.current !== "reconnect";[\s\S]{0,400}const storedForEnrich = newBank \? \[\] : \(loadState\(\)\?\.appData\?\.transactions \|\| \[\]\);\s*const enrichedReconnectTxns = await enrichTxns\(transactions, storedForEnrich,/.test(APP),
-      "7d connect: a new bank is enriched in full; a reconnect hands its stored transactions to enrichTxns");
+    t.ok(/const newBank = linkIntentRef\.current !== "reconnect";[\s\S]{0,300}const enrichedReconnectTxns = await enrichLinkedTxns\(transactions, accounts, newBank, jwt\);/.test(APP)
+      && /async function enrichLinkedTxns\(transactions, accounts, newBank, jwt\) \{\s*const stored = newBank \? \[\] : storedTxnsForAccounts\(loadState\(\)\?\.appData\?\.transactions \|\| \[\], accounts\);/.test(APP),
+      "7d connect and reconnect go through enrichLinkedTxns (run for real in 8k to 8n)");
+  }
+
+  // ── 8: round 3 ──
+  const resetSession = typeof F._resetEnrichSessionForTests === "function" ? F._resetEnrichSessionForTests : () => {};
+  {
+    const base = txns.slice(0, 10);
+    const first = await enrichTxns(base, [], accounts, makeFake().fn, "jwt");
+    // 8a/8b: a correction to the currency alone, or the account alone, under the same id is sent again.
+    const fresh = base.map((x) => ({ ...x }));
+    fresh[0].currency = "USD";
+    fresh[1].account_id = fresh[1].account_id === "acc_chq" ? "acc_visa" : "acc_chq";
+    const { fn, calls } = makeFake();
+    const out = await enrichTxns(fresh, first, accounts, fn, "jwt");
+    t.eq(calls.flatMap((c) => c.rows.map((x) => x.id)).sort(), [fresh[0].id, fresh[1].id].sort(), "8a a currency-only and an account-only correction are sent again, and nothing else");
+    t.ok(out[0].enrichedFrom?.currency === "USD" && out[1].enrichedFrom?.account_id === fresh[1].account_id && out.slice(2).every((x, i) => x.enrichedFrom?.account_id === base[i + 2].account_id && x.enrichedFrom?.currency === "CAD"), "8b enrichedFrom records the name, amount, account and currency it was made from");
+    // 8c: a pending or manual row that shares a cached id takes nothing from the cache and is not sent.
+    const notEligible = [{ ...base[0], pending: true }, { ...base[1], account_id: "acc_manual" }];
+    const ne = makeFake();
+    const outNe = await enrichTxns(notEligible, first, accounts, ne.fn, "jwt");
+    t.ok(ne.calls.length === 0 && JSON.stringify(outNe) === JSON.stringify(notEligible) && outNe.every((x) => !x.enriched && !x.enrichedFrom), "8c a pending row and a manual row sharing a cached id come back exactly as they came, with no enrichment");
+  }
+  {
+    // 8d: Enrich's logo is kept apart from the bank's. Row 0 is a no-match (no logo from Enrich, the bank's logo
+    // shows); row 1 is a match with Enrich's logo. The bank then sends new logos, with the same name and amount.
+    const base = txns.slice(0, 2);
+    const ENRICH_LOGO = "https://enrich-logo.invalid/match.png";
+    const nm = makeFake((n, rows) => ({ enriched: [{ id: rows[0].id, name: rows[0].name, logo: null }, { ...clean(rows[1]), logo: ENRICH_LOGO }] }));
+    const first = await enrichTxns(base, [], accounts, nm.fn, "jwt");
+    t.ok(first[0].logo === base[0].logo && first[0].enrichLogo === null && first[1].logo === ENRICH_LOGO && first[1].enrichLogo === ENRICH_LOGO, "8d after a no-match the bank's logo shows and enrichLogo is null; a match stores Enrich's logo");
+    const fresh = base.map((x, i) => ({ ...x, logo: `https://bank-logo.invalid/new-${i}.png` }));
+    const none = makeFake();
+    const out = await enrichTxns(fresh, first, accounts, none.fn, "jwt");
+    t.ok(none.calls.length === 0 && out[0].logo === fresh[0].logo && out[0].enriched, "8e reused after a no-match: the bank's NEW logo shows, never the cached bank logo");
+    t.ok(out[1].logo === ENRICH_LOGO && out[1].enrichLogo === ENRICH_LOGO, "8f reused after a match: Enrich's logo stays");
+    const noBankLogo = await enrichTxns(base.map((x) => ({ ...x, logo: null })), first, accounts, makeFake().fn, "jwt");
+    t.ok(noBankLogo[0].logo === null, "8g the bank drops its logo after a no-match: no cached bank logo comes back");
+  }
+  {
+    // 8h: a row too big to send on its own is reported once per session, not once per refresh.
+    resetSession();
+    const giant = { ...txns[2], id: "y".repeat(160000) };
+    const errs = [];
+    await enrichTxns([txns[0], giant], [], accounts, makeFake().fn, "jwt", (e) => errs.push(e));
+    await enrichTxns([txns[0], giant], [], accounts, makeFake().fn, "jwt", (e) => errs.push(e));
+    t.ok(errs.length === 1 && /too large to send/.test(errs[0].message), `8h two refreshes with a too-big row: one report (${errs.length})`);
+    resetSession();
+    await enrichTxns([giant], [], accounts, makeFake().fn, "jwt", (e) => errs.push(e));
+    t.eq(errs.length, 2, "8i a new session reports it again");
+    resetSession();
+  }
+  {
+    // 8j: rows stored by round 2 (enrichedFrom without account and currency) cannot be checked: sent again once.
+    const first = await enrichTxns(txns.slice(0, 5), [], accounts, makeFake().fn, "jwt");
+    const r2 = first.map((x) => ({ ...x, enrichedFrom: { name: x.enrichedFrom.name, amount: x.enrichedFrom.amount } }));
+    const { fn, calls } = makeFake();
+    await enrichTxns(txns.slice(0, 5), r2, accounts, fn, "jwt");
+    t.eq(calls.flatMap((c) => c.rows).length, 5, "8j rows whose enrichedFrom lacks account and currency are sent again");
+  }
+  let L = null;
+  try { L = loadApp(["enrichLinkedTxns"]); } catch (e) { t.ok(false, `8k enrichLinkedTxns is a top-level function in App.jsx: ${describe(e)}`); }
+  if (L && L.enrichLinkedTxns) {
+    // 8k-8n: the REAL enrichLinkedTxns from App.jsx (the connect/reconnect path), with the stored state in
+    // localStorage and a fake server. The bank being reconnected has acc_chq and acc_visa. Stored: its own six rows,
+    // enriched, and four rows of ANOTHER bank (acc_other) that share ids with this bank's fresh rows 6 to 9.
+    const realFetch = global.fetch;
+    const asked = [];
+    global.fetch = async (url, init) => {
+      const q = JSON.parse(init.body);
+      if (q.action === "enrich_transactions") { asked.push(...q.transactions.map((x) => x.id)); return { ok: true, status: 200, json: async () => ({ enriched: q.transactions.map(clean) }) }; }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    try {
+      const bankAccounts = [{ id: "acc_chq", institution: "Synthetic Bank" }, { id: "acc_visa", institution: "Synthetic Bank" }];
+      const fresh = txns.slice(0, 10);
+      const own = await enrichTxns(fresh.slice(0, 6), [], accounts, makeFake().fn, "jwt");
+      const enrichedOther = await enrichTxns(fresh.slice(6, 10), [], accounts, makeFake().fn, "jwt");
+      const other = enrichedOther.map((x) => ({ ...x, account_id: "acc_other", name: "Other Bank Clean", enrichedFrom: { ...x.enrichedFrom, account_id: "acc_other" } }));
+      L.store.set("flourish_v1", JSON.stringify({ appData: { transactions: [...own, ...other] } }));
+      t.eq(F.storedTxnsForAccounts([...own, ...other], bankAccounts).map((x) => x.id), own.map((x) => x.id), "8k storedTxnsForAccounts keeps only the reconnected bank's rows");
+      const out = await L.enrichLinkedTxns(fresh, bankAccounts, false, "jwt");
+      t.eq(asked.slice().sort(), fresh.slice(6).map((x) => x.id).sort(), "8l reconnect: only the rows the other bank's stored rows shared ids with are sent; this bank's six are reused");
+      t.ok(out.length === 10 && out.every((x) => x.enriched && x.name.startsWith("Clean ")) && out.slice(6).every((x) => x.account_id !== "acc_other" && x.name !== "Other Bank Clean"), "8m every row comes back on its own account; nothing from the other bank is carried");
+      asked.length = 0;
+      await L.enrichLinkedTxns(fresh, bankAccounts, true, "jwt");
+      t.eq(asked.length, 10, "8n a new bank is enriched in full, whatever is stored");
+    } catch (e) { t.ok(false, `8 enrichLinkedTxns: ${describe(e)}`); } finally { global.fetch = realFetch; }
   }
 
   t.summary("enrichBatches.test");

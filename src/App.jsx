@@ -11,7 +11,7 @@ import {
   Lock, CheckSquare, FileText, Landmark, Smartphone
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
-import { parseAmountFromQuery, simulatePurchaseImpact, summarizeScenarioForCoach, simulateDebtPayoffForDebt, debtMinimumPayment, debtLinkKey, withDebtIds, newDebtId, simulateInvestmentGrowth, detectScenarioType, detectLumpSum, isCashAccount, isCheckingAccount, isSavingsAccount, isCreditLiability, isInvestmentAccount, buildDebtListForSimulator, applyDebtRate, enrichTxns, toMonthly, billMonthlyAmount, billNextDue, billOccursOnDate, computeNextDueDate, dateToISO,
+import { parseAmountFromQuery, simulatePurchaseImpact, summarizeScenarioForCoach, simulateDebtPayoffForDebt, debtMinimumPayment, debtLinkKey, withDebtIds, newDebtId, simulateInvestmentGrowth, detectScenarioType, detectLumpSum, isCashAccount, isCheckingAccount, isSavingsAccount, isCreditLiability, isInvestmentAccount, buildDebtListForSimulator, applyDebtRate, enrichTxns, storedTxnsForAccounts, toMonthly, billMonthlyAmount, billNextDue, billOccursOnDate, computeNextDueDate, dateToISO,
   CC_PAYMENT_KEYWORDS, CC_INSTITUTION_PATTERNS, INTERNAL_TRANSFER_PATTERNS, isInternalTransfer,
   BILL_CATS, NON_SPEND_CATS, isCCPayment, isCashAdvance, CAT_META, isBillArchived, FinancialCalcEngine, baseCurrencyOf, accountCurrencyOf, daysUntilDueDay, num, unbilledDebtMinimums, debtMinimums, netWorthRows, likelyDebtAccountMatches, linkDebtToAccount, dismissDebtAccountMatch, debtAccountKindWord } from "./lib/financialCalculations.js";
 import { normaliseTxns, detectIncomeFromTxns, detectCadence, detectRecurringBills, billCandidateExpenses, groupByMerchant, billSpreadVerdicts, markTransfers, mergeById, removeByIds, normalizeAccountBalance } from "./lib/plaidNormalize.js";
@@ -5284,6 +5284,14 @@ function NetWorthSparkline({history, color}){
 // session token). It answers what it
 // learned, for the app's bank status: { ran, signIn: item ids whose bank needs a fresh sign-in, updateStatus:
 // { item_id: Plaid's first-pull status } }.
+// CAPACITOR-Z round 3: Enrich for a bank just linked. A new bank is enriched in full. A reconnect reuses what Enrich
+// gave only the stored transactions of THIS bank's accounts, and only where the bank still sends the same name,
+// amount, account and currency (enrichTxns checks).
+async function enrichLinkedTxns(transactions, accounts, newBank, jwt) {
+  const stored = newBank ? [] : storedTxnsForAccounts(loadState()?.appData?.transactions || [], accounts);
+  return enrichTxns(transactions, stored, accounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
+}
+
 async function backgroundRefresh(isPremium, setAppData, fullResync = false, opts = {}) {
   const learned = { ran: false, signIn: [], answered: [], updateStatus: {} };
   // Sprint Z2 #16: v1 is all-free (ENFORCE_PLAN_LIMITS=false server-side), so auto-refresh is NOT
@@ -19877,10 +19885,8 @@ export default function FlourishApp(){
         const transactions = normaliseTxns(txnData.transactions||[]);
         // balance-truth: a NEW bank whose first pull is not done shows "loading your history" until it is.
         const newBank = linkIntentRef.current !== "reconnect";
-        // CAPACITOR-Z round 2: a new bank is enriched in full. A reconnect of the same bank reuses what Enrich gave
-        // its stored transactions, only where the bank still sends the same name and amount (enrichTxns checks).
-        const storedForEnrich = newBank ? [] : (loadState()?.appData?.transactions || []);
-        const enrichedReconnectTxns = await enrichTxns(transactions, storedForEnrich, accounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
+        // CAPACITOR-Z: a new bank is enriched in full; a reconnect reuses only this bank's unchanged stored results.
+        const enrichedReconnectTxns = await enrichLinkedTxns(transactions, accounts, newBank, jwt);
         // Route through the ONE promote path (dedupes by id, derives bankConnected, syncs CC→debts).
         promoteConnectedAccounts(accounts, enrichedReconnectTxns, newBank ? { item_id: itemId, bank: instName, updateStatus: txnFetchFailed ? "NOT_READY" : txnData.updateStatus } : null);
         if (!newBank) setBankSignIn(list => list.filter(x => x.item_id !== itemId));

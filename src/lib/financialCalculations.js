@@ -975,8 +975,21 @@ export function planEnrichBatches(rows) {
   return { batches: batches.map(b => ({ rows: b.rows.map(({ idx, payload }) => ({ idx, payload })) })), tooBig: tooBig.map(({ idx, payload }) => ({ idx, payload })) };
 }
 
-// The Enrich fields a row keeps, and the bank's own name and amount they were made from (enrichedFrom).
-const _ENRICH_FIELDS = ["name", "logo", "enriched", "enrichCategory", "enrichCategoryDetailed", "enrichLocation", "enrichedFrom"];
+// The Enrich fields a row keeps, and what the bank sent that they were made from (enrichedFrom: name, amount,
+// account and currency). enrichLogo is the logo Enrich itself gave (null after a no-match), kept apart from `logo`,
+// which falls back to the bank's own logo: a reused row takes Enrich's logo or else the logo the bank sends NOW.
+const _ENRICH_FIELDS = ["enriched", "enrichCategory", "enrichCategoryDetailed", "enrichLocation", "enrichLogo", "enrichedFrom"];
+const _same = (a, b) => (a ?? null) === (b ?? null);
+
+// Reconnect: only the stored transactions of the bank being reconnected (the accounts it just returned) may be reused.
+export function storedTxnsForAccounts(storedTxns, accounts) {
+  const ids = new Set((accounts || []).map(a => a && a.id).filter(Boolean));
+  return (storedTxns || []).filter(t => t && ids.has(t.account_id));
+}
+
+// A row too big to send even on its own is reported once per app session, not on every refresh.
+let _tooBigReported = false;
+export function _resetEnrichSessionForTests() { _tooBigReported = false; }
 
 export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, jwt, onError) {
   if (!Array.isArray(newTxns) || newTxns.length === 0) return newTxns || [];
@@ -989,34 +1002,47 @@ export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, j
       .map(a => a.id)
   );
 
-  // Stored rows Enrich already answered for. One is reused only while the bank still sends the SAME name and amount
-  // under that id: a re-read brings rows back as fresh raw copies and the refresh merge (mergeById) lets the fresh
-  // copy win, so the stored Enrich fields are carried onto it. A row the bank corrected (new name or amount, same
-  // id) is sent again. A row stored before enrichedFrom existed cannot be checked, so it is sent again once.
+  // Stored rows Enrich already answered for. One is reused only while the bank still sends the SAME name, amount,
+  // account and currency under that id: a re-read brings rows back as fresh raw copies and the refresh merge
+  // (mergeById) lets the fresh copy win, so the stored Enrich fields are carried onto it. A row the bank corrected
+  // (any of the four changed, same id) is sent again. A row stored before enrichedFrom held all four cannot be
+  // checked, so it is sent again once.
   const stored = new Map();
   (existingTxns || []).forEach(t => { if (t && t.id && t.enriched && t.enrichedFrom) stored.set(t.id, t); });
   const reusable = t => {
     const prev = stored.get(t.id);
-    return prev && prev.enrichedFrom.name === t.name && Number(prev.enrichedFrom.amount) === Number(t.amount) ? prev : null;
+    if (!prev) return null;
+    const f = prev.enrichedFrom;
+    return f.name === t.name && Number(f.amount) === Number(t.amount) && _same(f.account_id, t.account_id) && _same(f.currency, t.currency) ? prev : null;
   };
 
   const out = newTxns.slice();
   const rows = [];
   newTxns.forEach((t, idx) => {
+    // Eligible first: Plaid-backed account, not pending. A row that is not eligible comes back as it came and
+    // never takes anything from the cache, even when a stored row shares its id.
+    if (!t || !plaidAccountIds.has(t.account_id) || t.pending) return;
     const prev = reusable(t);
     if (prev) {
       const carried = { ...t };
-      _ENRICH_FIELDS.forEach(k => { carried[k] = prev[k] ?? (k === "name" || k === "logo" ? t[k] : null); });
+      _ENRICH_FIELDS.forEach(k => { carried[k] = prev[k] ?? null; });
+      carried.name = prev.name ?? t.name;      // the same bank name went in (checked above), so this is Enrich's answer
+      carried.logo = prev.enrichLogo || t.logo; // Enrich's own logo, else the logo the bank sends now
       out[idx] = carried;
       return;
     }
-    // Eligible: Plaid-backed account, not pending
-    if (plaidAccountIds.has(t.account_id) && !t.pending) rows.push({ idx, payload: enrichPayload(t) });
+    rows.push({ idx, payload: enrichPayload(t) });
   });
   if (rows.length === 0) return stored.size ? out : newTxns;
 
   const { batches, tooBig } = planEnrichBatches(rows);
-  if (tooBig.length) console.warn(`Enrich: ${tooBig.length} transaction(s) too large to send, left as they are`);
+  if (tooBig.length) {
+    console.warn(`Enrich: ${tooBig.length} transaction(s) too large to send, left as they are`);
+    if (!_tooBigReported && typeof onError === "function") {
+      _tooBigReported = true;
+      try { onError(new Error(`Enrich: ${tooBig.length} transaction(s) too large to send`)); } catch {}
+    }
+  }
 
   // One batch after another. A batch counts as answered only when the server sends back a real `enriched` array,
   // and then only the rows of THAT batch whose id is in it take a result. plaid.js answers a real "no match" with a
@@ -1048,13 +1074,14 @@ export async function enrichTxns(newTxns, existingTxns, accounts, callPlaidFn, j
         // A "no match" comes back with the (cut) name that was sent: the bank's full name stays.
         name: e.name && e.name !== payload.name ? e.name : t.name,
         logo: e.logo || t.logo,
+        enrichLogo: e.logo || null,
         // Keep original cat for now (user overrides via getEffCat take precedence).
         // Enrich category metadata stored separately for future use.
         enriched: true,
         enrichCategory: e.category_primary || null,
         enrichCategoryDetailed: e.category_detailed || null,
         enrichLocation: e.location_city ? `${e.location_city}, ${e.location_region || ""}`.trim() : null,
-        enrichedFrom: { name: t.name ?? null, amount: t.amount ?? null },
+        enrichedFrom: { name: t.name ?? null, amount: t.amount ?? null, account_id: t.account_id ?? null, currency: t.currency ?? null },
       };
     }
   }
