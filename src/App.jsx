@@ -11,7 +11,7 @@ import {
   Lock, CheckSquare, FileText, Landmark, Smartphone
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
-import { parseAmountFromQuery, simulatePurchaseImpact, summarizeScenarioForCoach, simulateDebtPayoffForDebt, debtMinimumPayment, debtLinkKey, withDebtIds, newDebtId, simulateInvestmentGrowth, detectScenarioType, detectLumpSum, isCashAccount, isCheckingAccount, isSavingsAccount, isCreditLiability, isInvestmentAccount, buildDebtListForSimulator, applyDebtRate, enrichTxns, toMonthly, billMonthlyAmount, billNextDue, billOccursOnDate, computeNextDueDate, dateToISO,
+import { parseAmountFromQuery, simulatePurchaseImpact, summarizeScenarioForCoach, simulateDebtPayoffForDebt, debtMinimumPayment, debtLinkKey, withDebtIds, newDebtId, simulateInvestmentGrowth, detectScenarioType, detectLumpSum, isCashAccount, isCheckingAccount, isSavingsAccount, isCreditLiability, isInvestmentAccount, buildDebtListForSimulator, applyDebtRate, enrichTxns, storedTxnsForAccounts, toMonthly, billMonthlyAmount, billNextDue, billOccursOnDate, computeNextDueDate, dateToISO,
   CC_PAYMENT_KEYWORDS, CC_INSTITUTION_PATTERNS, INTERNAL_TRANSFER_PATTERNS, isInternalTransfer,
   BILL_CATS, NON_SPEND_CATS, isCCPayment, isCashAdvance, CAT_META, isBillArchived, FinancialCalcEngine, baseCurrencyOf, accountCurrencyOf, daysUntilDueDay, num, unbilledDebtMinimums, debtMinimums, netWorthRows, likelyDebtAccountMatches, linkDebtToAccount, dismissDebtAccountMatch, debtAccountKindWord } from "./lib/financialCalculations.js";
 import { normaliseTxns, detectIncomeFromTxns, detectCadence, detectRecurringBills, billCandidateExpenses, groupByMerchant, billSpreadVerdicts, markTransfers, mergeById, removeByIds, normalizeAccountBalance } from "./lib/plaidNormalize.js";
@@ -5284,6 +5284,14 @@ function NetWorthSparkline({history, color}){
 // session token). It answers what it
 // learned, for the app's bank status: { ran, signIn: item ids whose bank needs a fresh sign-in, updateStatus:
 // { item_id: Plaid's first-pull status } }.
+// CAPACITOR-Z round 3: Enrich for a bank just linked. A new bank is enriched in full. A reconnect reuses what Enrich
+// gave only the stored transactions of THIS bank's accounts, and only where the bank still sends the same name,
+// amount, account and currency (enrichTxns checks).
+async function enrichLinkedTxns(transactions, accounts, newBank, jwt) {
+  const stored = newBank ? [] : storedTxnsForAccounts(loadState()?.appData?.transactions || [], accounts);
+  return enrichTxns(transactions, stored, accounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
+}
+
 async function backgroundRefresh(isPremium, setAppData, fullResync = false, opts = {}) {
   const learned = { ran: false, signIn: [], answered: [], updateStatus: {} };
   // Sprint Z2 #16: v1 is all-free (ENFORCE_PLAN_LIMITS=false server-side), so auto-refresh is NOT
@@ -5342,7 +5350,8 @@ async function backgroundRefresh(isPremium, setAppData, fullResync = false, opts
       .filter(r => r.status === "fulfilled")
       .flatMap(r => r.value.removed || []);
     const normalisedTxns = normaliseTxns(allRawTxns);
-    const enrichedTxns = await enrichTxns(normalisedTxns, [], rawFreshAccounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
+    // CAPACITOR-Z: the stored transactions, so a full re-read does not send what Enrich already answered for.
+    const enrichedTxns = await enrichTxns(normalisedTxns, Array.isArray(opts.existingTxns) ? opts.existingTxns : [], rawFreshAccounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
     const answeredAt = new Date().toISOString(); // balance-truth: when the bank answered for this round's accounts
 
     setAppData(prev => {
@@ -19874,10 +19883,11 @@ export default function FlourishApp(){
           _item:itemId||null, // stamped now (couple mode: it leaves with whoever linked it)
         }));
         const transactions = normaliseTxns(txnData.transactions||[]);
-        const enrichedReconnectTxns = await enrichTxns(transactions, [], accounts, callPlaid, jwt, (err)=>captureError(err,{area:"enrich"}));
-        // Route through the ONE promote path (dedupes by id, derives bankConnected, syncs CC→debts).
         // balance-truth: a NEW bank whose first pull is not done shows "loading your history" until it is.
         const newBank = linkIntentRef.current !== "reconnect";
+        // CAPACITOR-Z: a new bank is enriched in full; a reconnect reuses only this bank's unchanged stored results.
+        const enrichedReconnectTxns = await enrichLinkedTxns(transactions, accounts, newBank, jwt);
+        // Route through the ONE promote path (dedupes by id, derives bankConnected, syncs CC→debts).
         promoteConnectedAccounts(accounts, enrichedReconnectTxns, newBank ? { item_id: itemId, bank: instName, updateStatus: txnFetchFailed ? "NOT_READY" : txnData.updateStatus } : null);
         if (!newBank) setBankSignIn(list => list.filter(x => x.item_id !== itemId));
         // Sprint Z #1: apply removals separately (removed is empty on a fresh item; keeps the contract).
@@ -19930,7 +19940,7 @@ export default function FlourishApp(){
       // Only show shimmer if we're actually going to refresh
       const willRefresh = items.length > 0 && (forced || Date.now()-lastFetch >= THIRTY_MIN); // Sprint Z2 #16: no plan gate in v1
       if(willRefresh) setIsRefreshing(true);
-      const learned = await backgroundRefresh(isPremium, setAppData, (appData?.transactions?.length||0)===0 || isFullSyncStale(), { items, force: forced });
+      const learned = await backgroundRefresh(isPremium, setAppData, (appData?.transactions?.length||0)===0 || isFullSyncStale(), { items, force: forced, existingTxns: appData?.transactions || [] });
       // Who needs a fresh sign-in: what the server recorded, plus what Plaid said this round, minus every bank that
       // answered this round.
       const bankOf = new Map(items.map(it => [it.item_id, it.institution_name || null]));
