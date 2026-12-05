@@ -7,9 +7,10 @@
 //      A1 at page open (390 x 844 and 1440 x 900) nothing is requested from /store-screens/, and each frame is a
 //         placeholder of the screenshot's shape whose accessible name is the caption;
 //      A2 once the page is scrolled near the strip, all eight load (WebP in Chromium) and decode;
-//      A3 a horizontal swipe through the strip, started as soon as the strip is on screen, never shows a frame
-//         without its loaded image (complete, with its pixel size, sampled every animation frame), and after the
-//         swipe img.decode() resolves for all eight (round 2);
+//      A3 a horizontal swipe through the strip, started as soon as the strip is on screen, reaches its end and
+//         never shows a frame without its loaded image (complete, with its pixel size, sampled every animation frame
+//         once the strip has moved, every frame not on screen at the start crossing it; round 3), and after the swipe img.decode()
+//         resolves for all eight (round 2);
 //      A4 without IntersectionObserver all eight load at page open;
 //      A5 tapping a frame still opens the demo with the Canadian sample household.
 //   B. the hero form's positions (item 5): at 390 x 844 the email field, the Join button and the consent line
@@ -115,6 +116,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   // ── A3: a horizontal swipe as soon as the strip is on screen shows no empty frame (390 x 844) ───────
+  // The swipe is horizontal wheel input over the strip, one step a frame. Round 3: a CDP touch scroll gesture
+  // (Input.synthesizeScrollGesture) moved the strip on macOS but not at all on GitHub's Linux runner, and A3b then
+  // passed without testing anything. Wheel input scrolls on both, and A3b now counts only samples taken after the
+  // strip has moved, and needs every frame that was off screen at the start to cross it.
   {
     const { ctx, page } = await open({ width: 390, height: 844 });
     try {
@@ -125,31 +130,51 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         await page.mouse.wheel(0, 120);
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
       }
-      // Sample every animation frame from now until the swipe ends: any frame on screen without its decoded image.
+      // Sample every animation frame until the swipe has settled. A sample counts only once the strip has moved
+      // from where it started; in it, every frame on screen must show its loaded image.
       await page.evaluate(() => {
-        window.__empty = []; window.__samples = 0; window.__sampling = true;
+        const p = document.querySelector(".fll-proof");
+        const on = (el) => { const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; };
+        const caps = (list) => list.map((x) => x.querySelector(".fll-cap").textContent);
+        // Frames already on screen before the swipe; every other frame must cross the screen after it moves.
+        const s = { start: p.scrollLeft, samples: 0, moved: 0, empty: [], seen: [], before: caps([...p.querySelectorAll(".fll-shot")].filter(on)) };
+        window.__strip = s; window.__sampling = true;
         const tick = () => {
           if (!window.__sampling) return;
-          window.__samples++;
-          for (const s of document.querySelectorAll(".fll-proof .fll-shot")) {
-            const r = s.getBoundingClientRect();
-            if (r.right <= 0 || r.left >= innerWidth || r.bottom <= 0 || r.top >= innerHeight) continue;
-            const img = s.querySelector("img");
-            if (!img || !img.complete || !img.naturalWidth) window.__empty.push([window.__samples, s.querySelector(".fll-cap").textContent]);
+          s.samples++;
+          if (p.scrollLeft !== s.start) {
+            s.moved++;
+            for (const shot of p.querySelectorAll(".fll-shot")) {
+              if (!on(shot)) continue;
+              const cap = shot.querySelector(".fll-cap").textContent;
+              if (!s.seen.includes(cap)) s.seen.push(cap);
+              const img = shot.querySelector("img");
+              if (!img || !img.complete || !img.naturalWidth) s.empty.push([s.moved, cap]);
+            }
           }
           requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
       });
       const box = await page.locator(".fll-proof").boundingBox();
-      const cdp = await ctx.newCDPSession(page);
-      await cdp.send("Input.synthesizeScrollGesture", { x: Math.round(box.x + box.width / 2), y: Math.round(Math.min(box.y + 150, 800)), xDistance: -2400, yDistance: 0,
-        speed: 1600, gestureSourceType: "touch", preventFling: true });
-      await page.waitForTimeout(300);
+      await page.mouse.move(Math.round(box.x + box.width / 2), Math.round(Math.min(box.y + 150, 800)));
+      const atEnd = () => page.evaluate(() => { const p = document.querySelector(".fll-proof"); return p.scrollLeft >= p.scrollWidth - p.clientWidth - 2; });
+      for (let k = 0; k < 40 && !(await atEnd()); k++) {
+        await page.mouse.wheel(240, 0);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+      }
+      // Settled: scrollLeft unchanged for 10 frames in a row (at most 300 frames).
+      await page.evaluate(() => new Promise((ok) => {
+        const p = document.querySelector(".fll-proof"); let last = -1, still = 0, n = 0;
+        const f = () => { if (p.scrollLeft === last) still++; else { still = 0; last = p.scrollLeft; } if (still >= 10 || ++n > 300) ok(); else requestAnimationFrame(f); };
+        requestAnimationFrame(f);
+      }));
       const res = await page.evaluate(() => { window.__sampling = false; const p = document.querySelector(".fll-proof");
-        return { empty: window.__empty, samples: window.__samples, left: p.scrollLeft, max: p.scrollWidth - p.clientWidth }; });
-      t.ok(res.left >= res.max - 2 && res.max > 1000, `A3 the swipe reaches the end of the strip (${Math.round(res.left)} of ${res.max} px)`);
-      t.ok(res.samples >= 30 && res.empty.length === 0, `A3b no frame on screen is ever without its loaded image during the swipe (complete, with its pixel size; ${res.samples} samples, ${res.empty.length} empty${res.empty.length ? `: ${JSON.stringify(res.empty.slice(0, 3))}` : ""})`);
+        return { ...window.__strip, left: p.scrollLeft, max: p.scrollWidth - p.clientWidth }; });
+      t.ok(res.left >= res.max - 2 && res.max > 1000, `A3 the swipe reaches the end of the strip (${Math.round(res.left)} of ${res.max} px, from ${Math.round(res.start)})`);
+      const unseen = CAPTIONS.filter((c) => !res.seen.includes(c) && !res.before.includes(c));
+      t.ok(res.moved >= 8 && res.seen.length > res.before.length && unseen.length === 0 && res.empty.length === 0,
+        `A3b while the strip moves, no frame on screen is ever without its loaded image, and every frame not on screen at the start crosses it (complete, with its pixel size; ${res.moved} of ${res.samples} samples after it moved, ${res.before.length} on screen at the start, ${res.seen.length} seen while moving, ${unseen.length} never seen${unseen.length ? `: ${JSON.stringify(unseen)}` : ""}, ${res.empty.length} empty${res.empty.length ? `: ${JSON.stringify(res.empty.slice(0, 3))}` : ""})`);
       t.ok(await allDecoded(page), "A3c …and after the swipe img.decode() resolves for all eight, at 660 x 1434");
     } catch (e) { t.ok(false, `A3: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     await ctx.close();
