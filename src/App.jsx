@@ -15860,6 +15860,11 @@ const WAITLIST_FORM_CSS = `
             .fll-consent{ flex-basis:100%; margin-block:2px 0; text-align:left; font-family:'Plus Jakarta Sans',sans-serif; font-size:13px; line-height:1.5; color:#52624f; }
             .fll-account .fll-consent{ margin-block:10px 0; }
             .fll-label{ display:block; margin-block:0 6px; text-align:left; font-family:'Plus Jakarta Sans',sans-serif; font-size:13px; font-weight:700; color:#15321a; }
+            /* Mobile layout shift (PR #168 round 1, item 9): with line-height normal these three were 3, 2 and 1 px shorter in
+               the fallback font, so everything under the email field moved when Plus Jakarta Sans arrived. On phones and
+               tablets they now have the heights Plus Jakarta Sans gives at these sizes (21, 19 and 16 px) in either font.
+               From 960 wide they stay as on main, so with the fallback font the desktop form sits exactly where main's did. */
+            @media(max-width:959px){ .fll-input{ line-height:21px; } .fll-btn{ line-height:19px; } .fll-label{ line-height:16px; } }
             @media(min-width:560px){
               .fll-form{ flex-direction:row; flex-wrap:wrap; }
               .fll-input{ width:auto; }
@@ -15952,7 +15957,7 @@ function WaitlistForm({ source = "landing" }) {
 // the posters load with the page.
 const HOWTO_VIDEOS = [
   { id: "overview", name: "Overview", secs: 30 },
-  { id: "getting-started", name: "Getting started", secs: 30 },
+  { id: "getting-started", name: "Getting started", secs: 27 },
   { id: "today", name: "Today", secs: 30 },
   { id: "decisions", name: "Decisions", secs: 23 },
   { id: "watch", name: "Watch", secs: 22 },
@@ -16145,6 +16150,22 @@ function StoreBadges(){
 function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpfOn = false }) {
   // 1.1.7: a store app opens on its value screen ("welcome"), never on a log-in form a new person can't use.
   const [mode, setMode] = useState(() => (isNativeApp() && !startOnLogin ? "welcome" : "login"));
+  // The "Real screens from the app" strip (landing-understand, 2026-12-05). loading="lazy" alone still let the browser fetch
+  // all eight while the app script was downloading (Chrome starts lazy images up to 1250 px below the fold), so the
+  // frames are placeholders until the strip comes within 300 px of view, then all eight get their full <picture> at once
+  // (loading="eager", so one sideways swipe never meets a frame the browser has not started). One observer for the
+  // whole strip; no IntersectionObserver: load at once. The ref is a callback ref kept in state, so the observer still
+  // attaches when the strip mounts after this effect's first run (round 1, item 1).
+  const [proofEl, setProofEl] = useState(null);
+  const [proofNear, setProofNear] = useState(false);
+  useEffect(() => {
+    const el = proofEl;
+    if (!el || proofNear) return undefined;
+    if (typeof IntersectionObserver === "undefined") { setProofNear(true); return undefined; }
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setProofNear(true); }, { rootMargin: "300px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [proofEl, proofNear]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [betaCode, setBetaCode] = useState("");
@@ -16587,15 +16608,30 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-hero-card img{ display:block; width:100%; height:auto; }
             .fll-hero-card > img{ border-radius:22px; border:1px solid rgba(46,139,46,0.18); }
             .fll-hero-card .fll-sample{ margin-top:10px; }
+            @media(max-width:959px){ .fll-hero-card .fll-sample{ line-height:16px; } }
             /* The stores' own badges, unaltered (lib/storeLinks.js). Both 40px tall: Apple's minimum on screen, above
                Google's 28px, and Google's the same size as Apple's. Each link's 10px padding is the clear space both
                guidelines ask for, a quarter of the badge's height; nothing else sits inside it. */
             .fll-stores{ display:flex; flex-wrap:wrap; align-items:center; justify-content:center; margin:${SPACE.xs}px auto 0; }
             .fll-store{ display:block; padding:10px; line-height:0; }
             .fll-store img{ display:block; height:40px; width:auto; }
-            .fll-h1{ font-family:'Playfair Display',serif; font-weight:900; font-size:clamp(33px,6.2vw,58px); line-height:1.06; letter-spacing:-0.6px; color:#15321a; margin:0 auto 18px; max-width:13ch; }
-            .fll-h1 em{ font-style:italic; color:#2E8B2E; }
+            .fll-h1{ font-family:'Playfair Display',serif; font-weight:900; font-size:clamp(33px,6.2vw,58px); line-height:1.06; letter-spacing:-0.6px; color:#15321a; margin:0 auto 18px; max-width:8.775em; }
+            .fll-h1 em{ font-style:italic; color:#2E8B2E; line-height:0; }
+            /* Mobile layout shift (round 1, item 9): max-width was 13ch, and a ch is the width of the font's "0", so the
+               headline's box was 215 px wide in the fallback serif and 290 px in Playfair Display and rewrapped when the font
+               arrived. 8.775em is the same 13ch measured in Playfair Display 900 (its "0" is 0.675em), now in either font.
+               The italic line has no line height of its own, so while the italic face is still loading it cannot make
+               its lines taller (it did, by 3 to 6 px, between the two Playfair files arriving). */
             .fll-sub{ font-family:'Plus Jakarta Sans',sans-serif; font-size:clamp(15px,2.2vw,19px); line-height:1.6; color:#52624f; max-width:560px; margin:0 auto; }
+            /* landing-understand: the new headline and subhead are shorter than the old ones, so the hero text block keeps
+               the old block's height where Amanda pinned it and the email field, button and consent line sit exactly where
+               they were: at 390 x 844 (3 headline lines, 12px, the old 85px subhead) and from 960 wide (3 headline lines,
+               18px, the old 4 subhead lines). Measured against main at every width from 300 to 1100, web and fallback
+               fonts: the reserved block is never taller than main's block was, so nothing sits lower because of it.
+               Up to 335 wide it holds the 4-line subhead the web font gives there, so the font swap moves nothing.
+               The wide-screen rule is in the min-width:960px block below. A min-height only: larger text still grows the block. */
+            @media(max-width:436px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 33px + ${SPACE.md}px + 85px); } }
+            @media(max-width:335px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 33px + ${SPACE.md}px + 4 * 1.6 * 15px); } }
 
 
             .fll-demo{ display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; margin-top:12px; padding:12px 12px; border-radius:13px; border:1.5px solid #2E8B2E; background:#fff; color:#1b5e20; font-size:14px; font-weight:700; cursor:pointer; font-family:'Plus Jakarta Sans',sans-serif; }
@@ -16614,6 +16650,9 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-shot{ flex:0 0 auto; width:208px; scroll-snap-align:center; }
             .fll-frame{ background:#15271a; border-radius:30px; padding:6px; box-shadow:0 22px 50px rgba(22,58,28,0.18); }
             .fll-frame img{ display:block; width:100%; height:auto; border-radius:25px; }
+            .fll-frame-store{ display:block; background:none; padding:0; border-radius:18px; }
+            .fll-frame-store img{ border-radius:18px; }
+            .fll-frame-wait{ aspect-ratio:660/1434; background:#e7eee4; }
             .fll-cap{ text-align:center; font-size:13px; color:#52624f; margin-top:11px; font-weight:600; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-sample{ text-align:center; font-size:13px; color:#52624f; margin:14px auto 0; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-shot-btn .fll-frame{ display:block; }
@@ -16654,6 +16693,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
               .fll-hero-text .fll-h1, .fll-hero-text .fll-sub{ margin-left:0; }
               .fll-hero-card{ max-width:440px; justify-self:end; align-self:start; margin-bottom:0; }
               .fll-hero-form, .fll-hero-demo{ justify-self:start; }
+              .fll-hero-text{ min-height:calc(3 * 1.06 * 58px + 18px + 6.4 * 19px); }  /* the old block's height (see the phone rules above) */
               .fll-hero-grid{ grid-template-rows:auto auto auto 1fr; }
               /* Desktop: the price box in the left column, under the founding line. */
               .fll-founding{ justify-self:start; }
@@ -16726,8 +16766,8 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
           <div className="fll-wrap fll-hero">
             <div className="fll-hero-grid">
               <div className="fll-hero-text">
-                <h1 className="fll-h1">Know what's safe to spend <em>until payday.</em></h1>
-                <p className="fll-sub">Rent, hydro, the Visa minimum, takeout tonight? flourish accounts for bills due before payday, your minimum debt payments, a buffer and a savings amount, then shows what's safe to spend. You can see how it adds up.</p>
+                <h1 className="fll-h1">Understand your money, <em>not just track it.</em></h1>
+                <p className="fll-sub">See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting.</p>
               </div>
               {/* The real Today card, cropped from the demo capture by scripts/crop-hero-card.mjs (never
                   redrawn): every figure in it is one the demo showed. Tapping it opens the demo. */}
@@ -16784,26 +16824,39 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
           <div className="fll-section" style={{ paddingBottom: 6 }}>
             <div className="fll-eyebrow">The real app</div>
             <h2 className="fll-h2">Real screens from the app.</h2>
-            <div className="fll-proof">
+            <div className="fll-proof" ref={setProofEl}>
               {[
-                // Captured from the demo by `npm run screens:landing` (scripts/capture-landing-screens.mjs).
-                // The fourth caption names safe to spend rather than "any number": not every figure on
-                // Today opens its working, which is why Today has no "Tap any number" tip (PR #46).
-                ["/app-screens/home.jpg", "Safe to spend until payday"],
-                ["/app-screens/watch.jpg", "Every bill and payday, up to 90 days ahead"],
-                ["/app-screens/meet.jpg", "A 15-minute weekly money meeting"],
-                ["/app-screens/how-we-got-this.jpg", "Tap safe to spend to see the math"],
-              ].map(([src, cap]) => (
-                <div className="fll-shot" key={src}>
-                  {/* Each screenshot opens the demo, the same action as the hero's "preview the app" link. */}
-                  {onTryDemo
-                    ? <button type="button" className="fll-shot-btn" onClick={() => onTryDemo(waitlistCountry)} aria-label={`${cap}: try the interactive demo`}>
-                        <span className="fll-frame"><img src={src} alt={cap} loading="lazy" width={680} height={1474} /></span>
-                      </button>
-                    : <div className="fll-frame"><img src={src} alt={cap} loading="lazy" width={680} height={1474} /></div>}
-                  <div className="fll-cap">{cap}</div>
-                </div>
-              ))}
+                // The 1.1.9 App Store set (Dec 2026), in its upload order: the framed 1320 x 2868 screenshots at half
+                // size, WebP with a PNG fallback (public/store-screens). Each image already shows its phone and the
+                // demo's own sample-data label, so it gets no frame. The alt text and the line under it are its store
+                // caption, word for word (the 1.1.9 set's captions); llms.txt quotes two. Caption 02 says "any number"
+                // as the app's own tips on Watch and Meet do ("Tap any number to see how Flourish got it.").
+                ["/store-screens/01", "Understand your money, not just track it"],
+                ["/store-screens/02", "Tap any number to see how it was worked out"],
+                ["/store-screens/03", "An AI coach that explains your numbers"],
+                ["/store-screens/04", "A weekly 15-minute money meeting"],
+                ["/store-screens/05", "See how your balance could change over 90 days"],
+                ["/store-screens/06", "See your balance on bill days and paydays"],
+                ["/store-screens/07", "See how extra payments could change your payoff date"],
+                ["/store-screens/08", "Know what's due before payday"],
+              ].map(([src, cap]) => {
+                // Before the strip is near: a placeholder of the same shape and the same accessible name.
+                const shot = proofNear ? (
+                  <picture className="fll-frame fll-frame-store">
+                    <source type="image/webp" srcSet={`${src}.webp`} />
+                    <img src={`${src}.png`} alt={cap} loading="eager" decoding="async" fetchPriority="low" width={660} height={1434} />
+                  </picture>
+                ) : <span className="fll-frame fll-frame-store fll-frame-wait" role="img" aria-label={cap} />;
+                return (
+                  <div className="fll-shot" key={src}>
+                    {/* Each screenshot opens the demo, the same action as the hero's "preview the app" link. */}
+                    {onTryDemo
+                      ? <button type="button" className="fll-shot-btn" onClick={() => onTryDemo(waitlistCountry)} aria-label={`${cap}: try the interactive demo`}>{shot}</button>
+                      : shot}
+                    <div className="fll-cap">{cap}</div>
+                  </div>
+                );
+              })}
             </div>
             <p className="fll-sample">Example, sample data.</p>
           </div>

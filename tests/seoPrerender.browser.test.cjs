@@ -25,7 +25,7 @@ const MOCK = require("./_mockSupabase.cjs");
 const ROOT = path.join(__dirname, "..");
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".jpg": "image/jpeg", ".txt": "text/plain", ".xml": "application/xml", ".mp4": "video/mp4", ".woff2": "font/woff2" };
 const TPF_ON = { TRIAL_PLAN_FIRST: "true", TRIAL_PLAN_FIRST_SINCE: "2026-11-18T18:55:00Z" };
-const HEADLINE = "Know what's safe to spend until payday.";
+const HEADLINE = "Understand your money, not just track it.";   // the landing's H1 since 2026-12-04 (landing-understand)
 
 (async () => {
   const t = create();
@@ -142,7 +142,11 @@ const HEADLINE = "Know what's safe to spend until payday.";
     // ── 6. Every other address: the plain shell ──────────────────────────────────────────────────
     for (const p of ["/privacy", "/app", "/login", "/no-such-page"]) {
       const html = await new Promise((ok, no) => http.get(base + p, (r) => { let b = ""; r.on("data", (c) => (b += c)); r.on("end", () => ok(b)); }).on("error", no));
-      t.ok(!html.includes("data-prerender") && !html.includes(HEADLINE.replace("'", "&#x27;")) && !html.includes("application/ld+json") && textOf(html).length < 100, `6 ${p}: the plain app shell`);
+      // The headline must not be pre-rendered into the body. The <head> carries the meta description on every page,
+      // and since 2026-12-04 that description opens with the headline's words, so only the body is searched, as
+      // decoded text (textOf: no tags, entities decoded), so an encoded apostrophe or a tag inside it cannot hide it.
+      const body = html.slice(html.indexOf("</head>"));
+      t.ok(html.includes("</head>") && !html.includes("data-prerender") && !textOf(body).includes(HEADLINE) && !html.includes("application/ld+json") && textOf(html).length < 100, `6 ${p}: the plain app shell`);
     }
     {
       const { ctx, page } = await open();
