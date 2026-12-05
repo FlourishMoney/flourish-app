@@ -9,8 +9,10 @@
 //   2. nothing is left in public/store-screens that the strip does not reference;
 //   3. public/app-screens keeps only what still uses it: the AI pages' screenshot links and the hero's card,
 //      and the capture script regenerates exactly those (npm run screens:landing);
-//   4. the strip keeps its alt text (the caption), size attributes, lazy loading and the sample-data line, and its
-//      images load only once the strip is near view (4e).
+//   4. the strip keeps its alt text (the caption), size attributes and the sample-data line; its frames are
+//      placeholders of the same shape and name until an observer sees the strip near view, then full pictures (4e);
+//   7. the PNG and WebP files stay inside a size budget (round 1 item 10).
+// These are source and file checks: what the browser actually requests and shows is landingStrip.browser.test.
 // -----------------------------------------------------------------------------
 "use strict";
 const { create } = require("./_runner.cjs");
@@ -45,7 +47,7 @@ function imageSize(file) {
 
 (async () => {
   const t = create();
-  const start = APP.indexOf('<div className="fll-proof" ref={proofRef}>'), end = APP.indexOf("</div>\n          </div>", start);
+  const start = APP.indexOf('<div className="fll-proof" ref={setProofEl}>'), end = APP.indexOf("</div>\n          </div>", start);
   const strip = APP.slice(start, end + 30);
   const entries = [...strip.matchAll(/\["\/store-screens\/([^"]+)",\s*"([^"]+)"\]/g)].map(m => ({ file: m[1], cap: m[2] }));
   t.ok(start > 0 && entries.length === 8, `0 the strip is found and lists eight screens (${entries.length})`);
@@ -90,15 +92,20 @@ function imageSize(file) {
   t.eq(entries.map(e => e.cap), ["Understand your money, not just track it", "Tap any number to see how it was worked out", "An AI coach that explains your numbers",
     "A weekly 15-minute money meeting", "See how your balance could change over 90 days", "See your balance on bill days and paydays",
     "See how extra payments could change your payoff date", "Know what's due before payday"], "4a the captions, in order");
-  t.ok(/<source type="image\/webp" srcSet=\{proofNear \? `\$\{src\}\.webp` : undefined\} \/>/.test(strip) && /<img src=\{proofNear \? `\$\{src\}\.png` : undefined\} alt=\{cap\} loading="lazy" decoding="async" fetchPriority="low" width=\{660\} height=\{1434\} \/>/.test(strip)
-    && /<div className="fll-cap">\{cap\}<\/div>/.test(strip), "4b WebP with a PNG fallback; alt text is the caption, and the caption is the line under it; width, height and lazy loading are kept, and the strip never competes with the hero (async decoding, low priority)");
-  // 4e (2026-12-05): the images get their sources only once the strip is near view. loading="lazy" alone let Chrome fetch
-  // all eight on a 1440 x 900 screen while the app script was still downloading, which cost desktop LCP in Lighthouse.
+  t.ok(/<source type="image\/webp" srcSet=\{`\$\{src\}\.webp`\} \/>/.test(strip) && /<img src=\{`\$\{src\}\.png`\} alt=\{cap\} loading="eager" decoding="async" fetchPriority="low" width=\{660\} height=\{1434\} \/>/.test(strip)
+    && /<div className="fll-cap">\{cap\}<\/div>/.test(strip), "4b WebP with a PNG fallback; alt text is the caption, and the caption is the line under it; width and height are set; loading is eager, decoding async and fetch priority low");
+  // 4e (2026-12-05, round 1): the strip's frames are placeholders until it is near view. loading="lazy" alone let Chrome
+  // fetch all eight on a 1440 x 900 screen at page open. The ref is a callback ref kept in state, so the observer
+  // attaches even when the strip mounts after the effect's first run. The browser behaviour: landingStrip.browser.test.
   const auth = APP.slice(APP.indexOf("function AuthScreen("), start);
-  t.ok(APP.includes('<div className="fll-proof" ref={proofRef}>') && /const \[proofNear, setProofNear\] = useState\(false\);/.test(auth)
+  t.ok(APP.includes('<div className="fll-proof" ref={setProofEl}>') && /const \[proofEl, setProofEl\] = useState\(null\);/.test(auth)
+    && /const \[proofNear, setProofNear\] = useState\(false\);/.test(auth) && /const el = proofEl;/.test(auth) && /\}, \[proofEl, proofNear\]\);/.test(auth)
     && /new IntersectionObserver\(\(entries\) => \{ if \(entries\.some\(\(e\) => e\.isIntersecting\)\) setProofNear\(true\); \}, \{ rootMargin: "300px 0px" \}\)/.test(auth)
     && /typeof IntersectionObserver === "undefined"\) \{ setProofNear\(true\);/.test(auth),
-    "4e the strip's images load only once the strip is within 300 px of view (one observer for the whole strip; without IntersectionObserver they load at once)");
+    "4e the source sets the strip's pictures from one observer with a 300 px margin on a callback ref (effect on the element and proofNear), and at once without IntersectionObserver");
+  t.ok(/const shot = proofNear \? \(/.test(strip) && /: <span className="fll-frame fll-frame-store fll-frame-wait" role="img" aria-label=\{cap\} \/>;/.test(strip)
+    && /\.fll-frame-wait\{ aspect-ratio:660\/1434; background:#e7eee4; \}/.test(APP),
+    "4f before then, each frame is a placeholder of the screenshot's shape with the caption as its accessible name");
   t.ok(/<p className="fll-sample">Example, sample data\.<\/p>/.test(APP.slice(start, start + 4000)), "4c one line under the strip: \"Example, sample data.\"");
   // 4d (narrowed 2026-12-04): not every figure on Today opens its working, so no caption may claim it freely. The one
   // exception is the approved store caption for screen 02, which shows the working of safe to spend; it is the app's
@@ -147,6 +154,21 @@ function imageSize(file) {
   }
   t.ok(/"Built in Canada", "flourish speaks Canadian: chequing, not checking\. It includes Canadian terms and programs like the RRSP, TFSA and the Canada Child Benefit\. Bank connections are read-only, so flourish can't move your money\."/.test(landing),
     "6e the Built in Canada card, word for word");
+
+  // ── 7. The PNG fallbacks' size budget (round 1, item 10) ─────────────────────────────────────────
+  // Only browsers without WebP fetch them, but they are served and stored. Checked 2026-12-05: already at the best
+  // standard deflate gives (Pillow optimize, ffmpeg mixed filters and a per-row brute-force filter search made nothing
+  // smaller, pixel for pixel; no metadata chunks). The budget is today's size plus a little, so a refresh made another
+  // way (docs/ops/STORE-SCREENS.md) cannot double them unnoticed.
+  {
+    const PNG_EACH = 440 * 1024, PNG_ALL = 2.8 * 1024 * 1024, WEBP_EACH = 80 * 1024;
+    const pngs = onDisk.filter(f => f.endsWith(".png")), webps = onDisk.filter(f => f.endsWith(".webp"));
+    const size = (f) => fs.statSync(path.join(STORE, f)).size;
+    for (const f of pngs) t.ok(size(f) <= PNG_EACH, `7a ${f} is at most 440 KB (${Math.round(size(f) / 1024)} KB)`);
+    const all = pngs.reduce((n, f) => n + size(f), 0);
+    t.ok(all <= PNG_ALL, `7b the eight PNG fallbacks together are at most 2.8 MB (${(all / 1048576).toFixed(2)} MB)`);
+    for (const f of webps) t.ok(size(f) <= WEBP_EACH, `7c ${f} is at most 80 KB (${Math.round(size(f) / 1024)} KB)`);
+  }
 
   t.summary("landingScreens.test");
 })();

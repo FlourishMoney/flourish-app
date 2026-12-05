@@ -108,6 +108,10 @@ const FORBIDDEN = [
     const D = "Understand your money, not just track it. See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting. Every feature free for 14 days.";
     const meta = (attr, key) => ((html.match(new RegExp(`<meta ${attr}="${key}" content="([^"]*)"`)) || [])[1] || "").replace(/&#39;/g, "'");
     t.eq([meta("name", "description"), meta("property", "og:description")], [D, D], "2b the meta description and og:description, word for word");
+    // 2c (PR #168 round 1): the page title and both link-preview titles, exactly (one of each, nothing else in them).
+    const TITLE = "flourish: Understand your money";
+    t.eq([title, meta("property", "og:title"), meta("name", "twitter:title")], [TITLE, TITLE, TITLE], "2c <title>, og:title and twitter:title are exactly \"flourish: Understand your money\"");
+    t.eq([(html.match(/<title>/g) || []).length, (html.match(/property="og:title"/g) || []).length, (html.match(/name="twitter:title"/g) || []).length], [1, 1, 1], "2c2 …each once");
     t.eq([meta("property", "og:image"), meta("name", "twitter:image"), meta("name", "twitter:card")],
       ["https://flourishmoney.app/app-screens/hero-card.jpg", "https://flourishmoney.app/app-screens/hero-card.jpg", "summary_large_image"],
       "2c og:image and twitter:image are the sample card's absolute URL, and the card is summary_large_image");

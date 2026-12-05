@@ -143,9 +143,10 @@ const HEADLINE = "Understand your money, not just track it.";   // the landing's
     for (const p of ["/privacy", "/app", "/login", "/no-such-page"]) {
       const html = await new Promise((ok, no) => http.get(base + p, (r) => { let b = ""; r.on("data", (c) => (b += c)); r.on("end", () => ok(b)); }).on("error", no));
       // The headline must not be pre-rendered into the body. The <head> carries the meta description on every page,
-      // and since 2026-12-04 that description opens with the headline's words, so only the body is searched.
+      // and since 2026-12-04 that description opens with the headline's words, so only the body is searched, as
+      // decoded text (textOf: no tags, entities decoded), so an encoded apostrophe or a tag inside it cannot hide it.
       const body = html.slice(html.indexOf("</head>"));
-      t.ok(html.includes("</head>") && !html.includes("data-prerender") && !body.includes(HEADLINE) && !body.includes(HEADLINE.replace("'", "&#x27;")) && !html.includes("application/ld+json") && textOf(html).length < 100, `6 ${p}: the plain app shell`);
+      t.ok(html.includes("</head>") && !html.includes("data-prerender") && !textOf(body).includes(HEADLINE) && !html.includes("application/ld+json") && textOf(html).length < 100, `6 ${p}: the plain app shell`);
     }
     {
       const { ctx, page } = await open();

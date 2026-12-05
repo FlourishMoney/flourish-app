@@ -15860,6 +15860,11 @@ const WAITLIST_FORM_CSS = `
             .fll-consent{ flex-basis:100%; margin-block:2px 0; text-align:left; font-family:'Plus Jakarta Sans',sans-serif; font-size:13px; line-height:1.5; color:#52624f; }
             .fll-account .fll-consent{ margin-block:10px 0; }
             .fll-label{ display:block; margin-block:0 6px; text-align:left; font-family:'Plus Jakarta Sans',sans-serif; font-size:13px; font-weight:700; color:#15321a; }
+            /* Mobile layout shift (PR #168 round 1, item 9): with line-height normal these three were 3, 2 and 1 px shorter in
+               the fallback font, so everything under the email field moved when Plus Jakarta Sans arrived. On phones and
+               tablets they now have the heights Plus Jakarta Sans gives at these sizes (21, 19 and 16 px) in either font.
+               From 960 wide they stay as on main, so with the fallback font the desktop form sits exactly where main's did. */
+            @media(max-width:959px){ .fll-input{ line-height:21px; } .fll-btn{ line-height:19px; } .fll-label{ line-height:16px; } }
             @media(min-width:560px){
               .fll-form{ flex-direction:row; flex-wrap:wrap; }
               .fll-input{ width:auto; }
@@ -16147,18 +16152,20 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
   const [mode, setMode] = useState(() => (isNativeApp() && !startOnLogin ? "welcome" : "login"));
   // The "Real screens from the app" strip (landing-understand, 2026-12-05). loading="lazy" alone still let the browser fetch
   // all eight while the app script was downloading (Chrome starts lazy images up to 1250 px below the fold), so the
-  // images get their sources only once the strip comes within 300 px of view. One observer for the whole strip: it
-  // scrolls sideways on a phone, and a swipe must never show an empty frame. No IntersectionObserver: load at once.
-  const proofRef = useRef(null);
+  // frames are placeholders until the strip comes within 300 px of view, then all eight get their full <picture> at once
+  // (loading="eager", so one sideways swipe never meets a frame the browser has not started). One observer for the
+  // whole strip; no IntersectionObserver: load at once. The ref is a callback ref kept in state, so the observer still
+  // attaches when the strip mounts after this effect's first run (round 1, item 1).
+  const [proofEl, setProofEl] = useState(null);
   const [proofNear, setProofNear] = useState(false);
   useEffect(() => {
-    const el = proofRef.current;
+    const el = proofEl;
     if (!el || proofNear) return undefined;
     if (typeof IntersectionObserver === "undefined") { setProofNear(true); return undefined; }
     const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setProofNear(true); }, { rootMargin: "300px 0px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [proofNear]);
+  }, [proofEl, proofNear]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [betaCode, setBetaCode] = useState("");
@@ -16601,19 +16608,31 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-hero-card img{ display:block; width:100%; height:auto; }
             .fll-hero-card > img{ border-radius:22px; border:1px solid rgba(46,139,46,0.18); }
             .fll-hero-card .fll-sample{ margin-top:10px; }
+            @media(max-width:959px){ .fll-hero-card .fll-sample{ line-height:16px; } }
             /* The stores' own badges, unaltered (lib/storeLinks.js). Both 40px tall: Apple's minimum on screen, above
                Google's 28px, and Google's the same size as Apple's. Each link's 10px padding is the clear space both
                guidelines ask for, a quarter of the badge's height; nothing else sits inside it. */
             .fll-stores{ display:flex; flex-wrap:wrap; align-items:center; justify-content:center; margin:${SPACE.xs}px auto 0; }
             .fll-store{ display:block; padding:10px; line-height:0; }
             .fll-store img{ display:block; height:40px; width:auto; }
-            .fll-h1{ font-family:'Playfair Display',serif; font-weight:900; font-size:clamp(33px,6.2vw,58px); line-height:1.06; letter-spacing:-0.6px; color:#15321a; margin:0 auto 18px; max-width:13ch; }
-            .fll-h1 em{ font-style:italic; color:#2E8B2E; }
+            .fll-h1{ font-family:'Playfair Display',serif; font-weight:900; font-size:clamp(33px,6.2vw,58px); line-height:1.06; letter-spacing:-0.6px; color:#15321a; margin:0 auto 18px; max-width:8.775em; }
+            .fll-h1 em{ font-style:italic; color:#2E8B2E; line-height:0; }
+            /* Mobile layout shift (round 1, item 9): max-width was 13ch, and a ch is the width of the font's "0", so the
+               headline's box was 215 px wide in the fallback serif and 290 px in Playfair Display and rewrapped when the font
+               arrived. 8.775em is the same 13ch measured in Playfair Display 900 (its "0" is 0.675em), now in either font.
+               The italic line has no line height of its own, so while the italic face is still loading it cannot make
+               its lines taller (it did, by 3 to 6 px, between the two Playfair files arriving). */
             .fll-sub{ font-family:'Plus Jakarta Sans',sans-serif; font-size:clamp(15px,2.2vw,19px); line-height:1.6; color:#52624f; max-width:560px; margin:0 auto; }
-            /* landing-understand (2026-12-04): the new subhead is shorter than the old one, so it keeps the old one's height
-               (4 lines on a wide screen, 85px on a phone) and the main button, the waitlist form and its consent line stay
-               exactly where they were (Amanda: at 390x844 they must not move). */
-            .fll-sub{ min-height:6.4em; }
+            /* landing-understand: the new headline and subhead are shorter than the old ones, so the hero text block keeps
+               the old block's height where Amanda pinned it and the email field, button and consent line sit exactly where
+               they were: at 390 x 844 (3 headline lines, 12px, the old 85px subhead) and from 960 wide (3 headline lines,
+               18px, the old 4 subhead lines). Measured against main at every width from 300 to 1100, web and fallback
+               fonts: the reserved block is never taller than main's block was, so nothing sits lower because of it.
+               Up to 335 wide it holds the 4-line subhead the web font gives there, so the font swap moves nothing.
+               A min-height only: larger text still grows the block. */
+            @media(max-width:436px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 33px + ${SPACE.md}px + 85px); } }
+            @media(max-width:335px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 33px + ${SPACE.md}px + 4 * 1.6 * 15px); } }
+            @media(min-width:960px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 58px + 18px + 6.4 * 19px); } }
 
 
             .fll-demo{ display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; margin-top:12px; padding:12px 12px; border-radius:13px; border:1.5px solid #2E8B2E; background:#fff; color:#1b5e20; font-size:14px; font-weight:700; cursor:pointer; font-family:'Plus Jakarta Sans',sans-serif; }
@@ -16634,7 +16653,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-frame img{ display:block; width:100%; height:auto; border-radius:25px; }
             .fll-frame-store{ display:block; background:none; padding:0; border-radius:18px; }
             .fll-frame-store img{ border-radius:18px; }
-            .fll-frame-store img:not([src]){ aspect-ratio:660/1434; color:transparent; }
+            .fll-frame-wait{ aspect-ratio:660/1434; background:#e7eee4; }
             .fll-cap{ text-align:center; font-size:13px; color:#52624f; margin-top:11px; font-weight:600; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-sample{ text-align:center; font-size:13px; color:#52624f; margin:14px auto 0; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-shot-btn .fll-frame{ display:block; }
@@ -16663,7 +16682,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             /* The founding card takes room above the email field, so on phones the hero is a little tighter:
                Join and the top of the $1,944 card stay in the first screen at 390 x 844 (landingDemo 6b, 6b2). */
             @media(max-width:759px){ .fll-hero{ padding-top:${SPACE.md}px; } }
-            @media(max-width:959px){ .fll-hero-grid{ row-gap:${SPACE.lg}px; } .fll-h1{ margin-bottom:${SPACE.md}px; } .fll-sub{ min-height:85px; } }
+            @media(max-width:959px){ .fll-hero-grid{ row-gap:${SPACE.lg}px; } .fll-h1{ margin-bottom:${SPACE.md}px; } }
             @media(min-width:760px){
               .fll-hero{ padding-top:46px; padding-bottom:22px; }
               .fll-section{ padding-top:58px; padding-bottom:58px; }
@@ -16805,7 +16824,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
           <div className="fll-section" style={{ paddingBottom: 6 }}>
             <div className="fll-eyebrow">The real app</div>
             <h2 className="fll-h2">Real screens from the app.</h2>
-            <div className="fll-proof" ref={proofRef}>
+            <div className="fll-proof" ref={setProofEl}>
               {[
                 // The 1.1.9 App Store set (Dec 2026), in its upload order: the framed 1320 x 2868 screenshots at half
                 // size, WebP with a PNG fallback (public/store-screens). Each image already shows its phone and the
@@ -16821,12 +16840,13 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
                 ["/store-screens/07", "See how extra payments could change your payoff date"],
                 ["/store-screens/08", "Know what's due before payday"],
               ].map(([src, cap]) => {
-                const shot = (
+                // Before the strip is near: a placeholder of the same shape and the same accessible name.
+                const shot = proofNear ? (
                   <picture className="fll-frame fll-frame-store">
-                    <source type="image/webp" srcSet={proofNear ? `${src}.webp` : undefined} />
-                    <img src={proofNear ? `${src}.png` : undefined} alt={cap} loading="lazy" decoding="async" fetchPriority="low" width={660} height={1434} />
+                    <source type="image/webp" srcSet={`${src}.webp`} />
+                    <img src={`${src}.png`} alt={cap} loading="eager" decoding="async" fetchPriority="low" width={660} height={1434} />
                   </picture>
-                );
+                ) : <span className="fll-frame fll-frame-store fll-frame-wait" role="img" aria-label={cap} />;
                 return (
                   <div className="fll-shot" key={src}>
                     {/* Each screenshot opens the demo, the same action as the hero's "preview the app" link. */}
