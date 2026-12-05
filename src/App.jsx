@@ -16145,6 +16145,20 @@ function StoreBadges(){
 function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpfOn = false }) {
   // 1.1.7: a store app opens on its value screen ("welcome"), never on a log-in form a new person can't use.
   const [mode, setMode] = useState(() => (isNativeApp() && !startOnLogin ? "welcome" : "login"));
+  // The "Real screens from the app" strip (landing-understand, 2026-12-05). loading="lazy" alone still let the browser fetch
+  // all eight while the app script was downloading (Chrome starts lazy images up to 1250 px below the fold), so the
+  // images get their sources only once the strip comes within 300 px of view. One observer for the whole strip: it
+  // scrolls sideways on a phone, and a swipe must never show an empty frame. No IntersectionObserver: load at once.
+  const proofRef = useRef(null);
+  const [proofNear, setProofNear] = useState(false);
+  useEffect(() => {
+    const el = proofRef.current;
+    if (!el || proofNear) return undefined;
+    if (typeof IntersectionObserver === "undefined") { setProofNear(true); return undefined; }
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setProofNear(true); }, { rootMargin: "300px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [proofNear]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [betaCode, setBetaCode] = useState("");
@@ -16620,6 +16634,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-frame img{ display:block; width:100%; height:auto; border-radius:25px; }
             .fll-frame-store{ display:block; background:none; padding:0; border-radius:18px; }
             .fll-frame-store img{ border-radius:18px; }
+            .fll-frame-store img:not([src]){ aspect-ratio:660/1434; color:transparent; }
             .fll-cap{ text-align:center; font-size:13px; color:#52624f; margin-top:11px; font-weight:600; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-sample{ text-align:center; font-size:13px; color:#52624f; margin:14px auto 0; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-shot-btn .fll-frame{ display:block; }
@@ -16790,7 +16805,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
           <div className="fll-section" style={{ paddingBottom: 6 }}>
             <div className="fll-eyebrow">The real app</div>
             <h2 className="fll-h2">Real screens from the app.</h2>
-            <div className="fll-proof">
+            <div className="fll-proof" ref={proofRef}>
               {[
                 // The 1.1.9 App Store set (Dec 2026), in its upload order: the framed 1320 x 2868 screenshots at half
                 // size, WebP with a PNG fallback (public/store-screens). Each image already shows its phone and the
@@ -16808,8 +16823,8 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
               ].map(([src, cap]) => {
                 const shot = (
                   <picture className="fll-frame fll-frame-store">
-                    <source type="image/webp" srcSet={`${src}.webp`} />
-                    <img src={`${src}.png`} alt={cap} loading="lazy" decoding="async" fetchPriority="low" width={660} height={1434} />
+                    <source type="image/webp" srcSet={proofNear ? `${src}.webp` : undefined} />
+                    <img src={proofNear ? `${src}.png` : undefined} alt={cap} loading="lazy" decoding="async" fetchPriority="low" width={660} height={1434} />
                   </picture>
                 );
                 return (

@@ -9,7 +9,8 @@
 //   2. nothing is left in public/store-screens that the strip does not reference;
 //   3. public/app-screens keeps only what still uses it: the AI pages' screenshot links and the hero's card,
 //      and the capture script regenerates exactly those (npm run screens:landing);
-//   4. the strip keeps its alt text (the caption), size attributes, lazy loading and the sample-data line.
+//   4. the strip keeps its alt text (the caption), size attributes, lazy loading and the sample-data line, and its
+//      images load only once the strip is near view (4e).
 // -----------------------------------------------------------------------------
 "use strict";
 const { create } = require("./_runner.cjs");
@@ -44,7 +45,7 @@ function imageSize(file) {
 
 (async () => {
   const t = create();
-  const start = APP.indexOf('<div className="fll-proof">'), end = APP.indexOf("</div>\n          </div>", start);
+  const start = APP.indexOf('<div className="fll-proof" ref={proofRef}>'), end = APP.indexOf("</div>\n          </div>", start);
   const strip = APP.slice(start, end + 30);
   const entries = [...strip.matchAll(/\["\/store-screens\/([^"]+)",\s*"([^"]+)"\]/g)].map(m => ({ file: m[1], cap: m[2] }));
   t.ok(start > 0 && entries.length === 8, `0 the strip is found and lists eight screens (${entries.length})`);
@@ -89,8 +90,15 @@ function imageSize(file) {
   t.eq(entries.map(e => e.cap), ["Understand your money, not just track it", "Tap any number to see how it was worked out", "An AI coach that explains your numbers",
     "A weekly 15-minute money meeting", "See how your balance could change over 90 days", "See your balance on bill days and paydays",
     "See how extra payments could change your payoff date", "Know what's due before payday"], "4a the captions, in order");
-  t.ok(/<source type="image\/webp" srcSet=\{`\$\{src\}\.webp`\} \/>/.test(strip) && /<img src=\{`\$\{src\}\.png`\} alt=\{cap\} loading="lazy" decoding="async" fetchPriority="low" width=\{660\} height=\{1434\} \/>/.test(strip)
+  t.ok(/<source type="image\/webp" srcSet=\{proofNear \? `\$\{src\}\.webp` : undefined\} \/>/.test(strip) && /<img src=\{proofNear \? `\$\{src\}\.png` : undefined\} alt=\{cap\} loading="lazy" decoding="async" fetchPriority="low" width=\{660\} height=\{1434\} \/>/.test(strip)
     && /<div className="fll-cap">\{cap\}<\/div>/.test(strip), "4b WebP with a PNG fallback; alt text is the caption, and the caption is the line under it; width, height and lazy loading are kept, and the strip never competes with the hero (async decoding, low priority)");
+  // 4e (2026-12-05): the images get their sources only once the strip is near view. loading="lazy" alone let Chrome fetch
+  // all eight on a 1440 x 900 screen while the app script was still downloading, which cost desktop LCP in Lighthouse.
+  const auth = APP.slice(APP.indexOf("function AuthScreen("), start);
+  t.ok(APP.includes('<div className="fll-proof" ref={proofRef}>') && /const \[proofNear, setProofNear\] = useState\(false\);/.test(auth)
+    && /new IntersectionObserver\(\(entries\) => \{ if \(entries\.some\(\(e\) => e\.isIntersecting\)\) setProofNear\(true\); \}, \{ rootMargin: "300px 0px" \}\)/.test(auth)
+    && /typeof IntersectionObserver === "undefined"\) \{ setProofNear\(true\);/.test(auth),
+    "4e the strip's images load only once the strip is within 300 px of view (one observer for the whole strip; without IntersectionObserver they load at once)");
   t.ok(/<p className="fll-sample">Example, sample data\.<\/p>/.test(APP.slice(start, start + 4000)), "4c one line under the strip: \"Example, sample data.\"");
   // 4d (narrowed 2026-12-04): not every figure on Today opens its working, so no caption may claim it freely. The one
   // exception is the approved store caption for screen 02, which shows the working of safe to spend; it is the app's
