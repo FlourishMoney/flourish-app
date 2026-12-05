@@ -8,13 +8,16 @@
 //         placeholder of the screenshot's shape whose accessible name is the caption;
 //      A2 once the page is scrolled near the strip, all eight load (WebP in Chromium) and decode;
 //      A3 a horizontal swipe through the strip, started as soon as the strip is on screen, never shows a frame
-//         without its decoded image (sampled every animation frame);
+//         without its loaded image (complete, with its pixel size, sampled every animation frame), and after the
+//         swipe img.decode() resolves for all eight (round 2);
 //      A4 without IntersectionObserver all eight load at page open;
 //      A5 tapping a frame still opens the demo with the Canadian sample household.
 //   B. the hero form's positions (item 5): at 390 x 844 the email field, the Join button and the consent line
 //      (waitlist), and the main button and its line (signup open), sit where main 0bf195e has them, within 1 px,
 //      measured after the web fonts and /api/founding have settled (the founding answer is held back 800 ms).
 //      Also at 1440 x 900. The fonts are Google's, as on the live page: if they cannot load, B fails and says so.
+//      document.fonts.check() is also true when a family is missing altogether, so B0 looks for a loaded FontFace
+//      for each family, weight and style the hero uses, covering Latin text (round 2).
 // -----------------------------------------------------------------------------
 "use strict";
 const { tempDir } = require("./_tmp.cjs"); // removed when this test ends, pass or fail
@@ -146,7 +149,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const res = await page.evaluate(() => { window.__sampling = false; const p = document.querySelector(".fll-proof");
         return { empty: window.__empty, samples: window.__samples, left: p.scrollLeft, max: p.scrollWidth - p.clientWidth }; });
       t.ok(res.left >= res.max - 2 && res.max > 1000, `A3 the swipe reaches the end of the strip (${Math.round(res.left)} of ${res.max} px)`);
-      t.ok(res.samples >= 30 && res.empty.length === 0, `A3b no frame on screen is ever without its decoded image during the swipe (${res.samples} samples, ${res.empty.length} empty${res.empty.length ? `: ${JSON.stringify(res.empty.slice(0, 3))}` : ""})`);
+      t.ok(res.samples >= 30 && res.empty.length === 0, `A3b no frame on screen is ever without its loaded image during the swipe (complete, with its pixel size; ${res.samples} samples, ${res.empty.length} empty${res.empty.length ? `: ${JSON.stringify(res.empty.slice(0, 3))}` : ""})`);
+      t.ok(await allDecoded(page), "A3c …and after the swipe img.decode() resolves for all eight, at 660 x 1434");
     } catch (e) { t.ok(false, `A3: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     await ctx.close();
   }
@@ -183,9 +187,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const { ctx, page, foundingAnswers } = await open({ width, height, open: openSignup, delay: 800, fonts: "web" });
       try {
         await page.evaluate(() => document.fonts.ready);
-        const fontsOk = await page.waitForFunction(() => document.fonts.check("900 33px 'Playfair Display'") && document.fonts.check("italic 700 33px 'Playfair Display'")
-          && document.fonts.check("400 16px 'Plus Jakarta Sans'") && document.fonts.check("800 15px 'Plus Jakarta Sans'"), null, { timeout: 15000 }).then(() => true, () => false);
-        t.ok(fontsOk, `B0 ${tag}: Playfair Display and Plus Jakarta Sans loaded from Google Fonts (needed for this check)`);
+        // The faces the hero and its form use: the headline (Playfair 900), its italic part (Playfair 700 italic), the
+        // subhead and the field (Jakarta 400), the label and the lines (700), the button (800). Each must be a FontFace
+        // in document.fonts with status "loaded" whose range covers Latin ("A", U+41) and whose weight is that weight
+        // (or a range holding it).
+        const NEED = [["Playfair Display", 900, "normal"], ["Playfair Display", 700, "italic"], ["Plus Jakarta Sans", 400, "normal"],
+          ["Plus Jakarta Sans", 700, "normal"], ["Plus Jakarta Sans", 800, "normal"]];
+        const missing = () => page.evaluate((need) => {
+          const covers = (range, cp) => range.split(",").some((r) => { const [a, b] = r.trim().replace(/^U\+/i, "").split("-").map((x) => parseInt(x.replace(/^U\+/i, ""), 16)); return cp >= a && cp <= (Number.isNaN(b) || b === undefined ? a : b); });
+          const has = ([family, weight, style]) => [...document.fonts].some((f) => {
+            const fam = f.family.replace(/^["']|["']$/g, ""), w = String(f.weight).split(/\s+/).map(Number);
+            return f.status === "loaded" && fam === family && f.style === style && (w.length === 1 ? w[0] === weight : weight >= w[0] && weight <= w[1]) && covers(f.unicodeRange, 0x41);
+          });
+          return need.filter((n) => !has(n)).map((n) => n.join(" "));
+        }, NEED);
+        let gone = NEED.map((n) => n.join(" "));
+        for (let k = 0; k < 75 && gone.length; k++) { gone = await missing(); if (gone.length) await sleep(200); }
+        t.eq(gone, [], `B0 ${tag}: a loaded Google Fonts face for each of ${NEED.map((n) => n.join(" ")).join(", ")} (needed for this check)`);
         for (let k = 0; k < 40 && foundingAnswers() < 1; k++) await sleep(100);
         await page.waitForTimeout(600);
         const m = await page.evaluate(() => {
