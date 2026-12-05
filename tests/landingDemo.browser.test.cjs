@@ -215,7 +215,7 @@ const CAPTIONS = ["Understand your money, not just track it", "Tap any number to
   // Visitors could not tell there were several videos or that they had sound. Now: a subline that says
   // both, one player with a "Play with sound" button over the first frame (no autoplay), and a tile per
   // video with its name and length. A tap plays with sound and shows a sound control.
-  const SERIES = [["overview", "Overview", 30], ["getting-started", "Getting started", 30], ["today", "Today", 30], ["decisions", "Decisions", 23], ["watch", "Watch", 22], ["do", "Do", 24], ["learn", "Learn", 17], ["meet", "Meet", 23]];
+  const SERIES = [["overview", "Overview", 30], ["getting-started", "Getting started", 27], ["today", "Today", 30], ["decisions", "Decisions", 23], ["watch", "Watch", 22], ["do", "Do", 24], ["learn", "Learn", 17], ["meet", "Meet", 23]];
   for (const [w, h, cols] of [[390, 844, 2], [1440, 900, 4]]) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, ...(w < 768 ? { isMobile: true, hasTouch: true } : {}) });
     const page = await ctx.newPage(); page.setDefaultTimeout(15000);
