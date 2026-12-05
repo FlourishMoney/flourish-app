@@ -52,13 +52,15 @@ const APPROVED = {
   "trialfirst-meeting-locked": "Choose a plan to run the meeting with your coach.",
 };
 const EIGHT = Object.keys(APPROVED).sort();
-const META_OFF = "Know what&#39;s safe to spend until payday. A Canadian money app where safe to spend is built around your paydays. Every feature free for 14 days.";
+// 2026-12-04 (landing-understand): the descriptions open with the new approved promo text; their last sentence is swapped as before.
+const PROMO = "Understand your money, not just track it. See what&#39;s safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting.";
+const META_OFF = `${PROMO} Every feature free for 14 days.`;
 // Free v1 on the website (2026-11-23): with the switch on, the sentence is the word slot free-page-description
 // (src/lib/freeWords.js, held by tests/freeV1Words.test.cjs) in place of the 2026-11-11 sentence, "Eligible new
 // subscribers get 14 days free, then the plan renews at the listed price unless cancelled." Read from the words file.
 const FREE_SRC = fs.readFileSync(path.join(REPO, "src", "lib", "freeWords.js"), "utf8");
 const FREE_DESC = JSON.parse(`"${(FREE_SRC.match(/"free-page-description": "((?:[^"\\]|\\.)*)"/) || [])[1]}"`);
-const META_ON = `Know what&#39;s safe to spend until payday. A Canadian money app where safe to spend is built around your paydays. ${FREE_DESC}`;
+const META_ON = `${PROMO} ${FREE_DESC}`;
 
 (async () => {
   const t = create();

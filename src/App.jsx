@@ -16596,6 +16596,10 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-h1{ font-family:'Playfair Display',serif; font-weight:900; font-size:clamp(33px,6.2vw,58px); line-height:1.06; letter-spacing:-0.6px; color:#15321a; margin:0 auto 18px; max-width:13ch; }
             .fll-h1 em{ font-style:italic; color:#2E8B2E; }
             .fll-sub{ font-family:'Plus Jakarta Sans',sans-serif; font-size:clamp(15px,2.2vw,19px); line-height:1.6; color:#52624f; max-width:560px; margin:0 auto; }
+            /* landing-understand (2026-12-04): the new subhead is shorter than the old one, so it keeps the old one's height
+               (4 lines on a wide screen, 85px on a phone) and the main button, the waitlist form and its consent line stay
+               exactly where they were (Amanda: at 390x844 they must not move). */
+            .fll-sub{ min-height:6.4em; }
 
 
             .fll-demo{ display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; margin-top:12px; padding:12px 12px; border-radius:13px; border:1.5px solid #2E8B2E; background:#fff; color:#1b5e20; font-size:14px; font-weight:700; cursor:pointer; font-family:'Plus Jakarta Sans',sans-serif; }
@@ -16614,6 +16618,8 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             .fll-shot{ flex:0 0 auto; width:208px; scroll-snap-align:center; }
             .fll-frame{ background:#15271a; border-radius:30px; padding:6px; box-shadow:0 22px 50px rgba(22,58,28,0.18); }
             .fll-frame img{ display:block; width:100%; height:auto; border-radius:25px; }
+            .fll-frame-store{ display:block; background:none; padding:0; border-radius:18px; }
+            .fll-frame-store img{ border-radius:18px; }
             .fll-cap{ text-align:center; font-size:13px; color:#52624f; margin-top:11px; font-weight:600; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-sample{ text-align:center; font-size:13px; color:#52624f; margin:14px auto 0; font-family:'Plus Jakarta Sans',sans-serif; }
             .fll-shot-btn .fll-frame{ display:block; }
@@ -16642,7 +16648,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             /* The founding card takes room above the email field, so on phones the hero is a little tighter:
                Join and the top of the $1,944 card stay in the first screen at 390 x 844 (landingDemo 6b, 6b2). */
             @media(max-width:759px){ .fll-hero{ padding-top:${SPACE.md}px; } }
-            @media(max-width:959px){ .fll-hero-grid{ row-gap:${SPACE.lg}px; } .fll-h1{ margin-bottom:${SPACE.md}px; } }
+            @media(max-width:959px){ .fll-hero-grid{ row-gap:${SPACE.lg}px; } .fll-h1{ margin-bottom:${SPACE.md}px; } .fll-sub{ min-height:85px; } }
             @media(min-width:760px){
               .fll-hero{ padding-top:46px; padding-bottom:22px; }
               .fll-section{ padding-top:58px; padding-bottom:58px; }
@@ -16726,8 +16732,8 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
           <div className="fll-wrap fll-hero">
             <div className="fll-hero-grid">
               <div className="fll-hero-text">
-                <h1 className="fll-h1">Know what's safe to spend <em>until payday.</em></h1>
-                <p className="fll-sub">Rent, hydro, the Visa minimum, takeout tonight? flourish accounts for bills due before payday, your minimum debt payments, a buffer and a savings amount, then shows what's safe to spend. You can see how it adds up.</p>
+                <h1 className="fll-h1">Understand your money, <em>not just track it.</em></h1>
+                <p className="fll-sub">See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting.</p>
               </div>
               {/* The real Today card, cropped from the demo capture by scripts/crop-hero-card.mjs (never
                   redrawn): every figure in it is one the demo showed. Tapping it opens the demo. */}
@@ -16786,24 +16792,36 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
             <h2 className="fll-h2">Real screens from the app.</h2>
             <div className="fll-proof">
               {[
-                // Captured from the demo by `npm run screens:landing` (scripts/capture-landing-screens.mjs).
-                // The fourth caption names safe to spend rather than "any number": not every figure on
-                // Today opens its working, which is why Today has no "Tap any number" tip (PR #46).
-                ["/app-screens/home.jpg", "Safe to spend until payday"],
-                ["/app-screens/watch.jpg", "Every bill and payday, up to 90 days ahead"],
-                ["/app-screens/meet.jpg", "A 15-minute weekly money meeting"],
-                ["/app-screens/how-we-got-this.jpg", "Tap safe to spend to see the math"],
-              ].map(([src, cap]) => (
-                <div className="fll-shot" key={src}>
-                  {/* Each screenshot opens the demo, the same action as the hero's "preview the app" link. */}
-                  {onTryDemo
-                    ? <button type="button" className="fll-shot-btn" onClick={() => onTryDemo(waitlistCountry)} aria-label={`${cap}: try the interactive demo`}>
-                        <span className="fll-frame"><img src={src} alt={cap} loading="lazy" width={680} height={1474} /></span>
-                      </button>
-                    : <div className="fll-frame"><img src={src} alt={cap} loading="lazy" width={680} height={1474} /></div>}
-                  <div className="fll-cap">{cap}</div>
-                </div>
-              ))}
+                // The 1.1.9 App Store set (Dec 2026), in its upload order: the framed 1320 x 2868 screenshots at half
+                // size, WebP with a PNG fallback (public/store-screens). Each image already shows its phone and the
+                // demo's own sample-data label, so it gets no frame. The alt text and the line under it are its store
+                // caption, word for word (the 1.1.9 set's captions); llms.txt quotes two. Caption 02 says "any number"
+                // as the app's own tips on Watch and Meet do ("Tap any number to see how Flourish got it.").
+                ["/store-screens/01", "Understand your money, not just track it"],
+                ["/store-screens/02", "Tap any number to see how it was worked out"],
+                ["/store-screens/03", "An AI coach that explains your numbers"],
+                ["/store-screens/04", "A weekly 15-minute money meeting"],
+                ["/store-screens/05", "See how your balance could change over 90 days"],
+                ["/store-screens/06", "See your balance on bill days and paydays"],
+                ["/store-screens/07", "See how extra payments could change your payoff date"],
+                ["/store-screens/08", "Know what's due before payday"],
+              ].map(([src, cap]) => {
+                const shot = (
+                  <picture className="fll-frame fll-frame-store">
+                    <source type="image/webp" srcSet={`${src}.webp`} />
+                    <img src={`${src}.png`} alt={cap} loading="lazy" decoding="async" fetchPriority="low" width={660} height={1434} />
+                  </picture>
+                );
+                return (
+                  <div className="fll-shot" key={src}>
+                    {/* Each screenshot opens the demo, the same action as the hero's "preview the app" link. */}
+                    {onTryDemo
+                      ? <button type="button" className="fll-shot-btn" onClick={() => onTryDemo(waitlistCountry)} aria-label={`${cap}: try the interactive demo`}>{shot}</button>
+                      : shot}
+                    <div className="fll-cap">{cap}</div>
+                  </div>
+                );
+              })}
             </div>
             <p className="fll-sample">Example, sample data.</p>
           </div>
