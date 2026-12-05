@@ -16629,10 +16629,9 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
                18px, the old 4 subhead lines). Measured against main at every width from 300 to 1100, web and fallback
                fonts: the reserved block is never taller than main's block was, so nothing sits lower because of it.
                Up to 335 wide it holds the 4-line subhead the web font gives there, so the font swap moves nothing.
-               A min-height only: larger text still grows the block. */
+               The wide-screen rule is in the min-width:960px block below. A min-height only: larger text still grows the block. */
             @media(max-width:436px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 33px + ${SPACE.md}px + 85px); } }
             @media(max-width:335px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 33px + ${SPACE.md}px + 4 * 1.6 * 15px); } }
-            @media(min-width:960px){ .fll-hero-text{ min-height:calc(3 * 1.06 * 58px + 18px + 6.4 * 19px); } }
 
 
             .fll-demo{ display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; margin-top:12px; padding:12px 12px; border-radius:13px; border:1.5px solid #2E8B2E; background:#fff; color:#1b5e20; font-size:14px; font-weight:700; cursor:pointer; font-family:'Plus Jakarta Sans',sans-serif; }
@@ -16694,6 +16693,7 @@ function AuthScreen({ onAuth, onTryDemo, foundingNote, startOnLogin = false, tpf
               .fll-hero-text .fll-h1, .fll-hero-text .fll-sub{ margin-left:0; }
               .fll-hero-card{ max-width:440px; justify-self:end; align-self:start; margin-bottom:0; }
               .fll-hero-form, .fll-hero-demo{ justify-self:start; }
+              .fll-hero-text{ min-height:calc(3 * 1.06 * 58px + 18px + 6.4 * 19px); }  /* the old block's height (see the phone rules above) */
               .fll-hero-grid{ grid-template-rows:auto auto auto 1fr; }
               /* Desktop: the price box in the left column, under the founding line. */
               .fll-founding{ justify-self:start; }
