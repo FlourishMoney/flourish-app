@@ -75,7 +75,7 @@ export function apps() {
   const one = (os, url) => ({
     "@type": "SoftwareApplication", name: ORG_NAME, operatingSystem: os, applicationCategory: "FinanceApplication",
     url, downloadUrl: url, inLanguage: "en-CA", publisher: { "@id": ORG_ID },
-    description: "Know what's safe to spend until payday.",
+    description: "Understand your money, not just track it.",   // the landing's H1, word for word (2026-12-04; was the old H1)
   });
   return [one("iOS", APP_STORE_URL), one("Android", PLAY_STORE_URL)];
 }
@@ -106,11 +106,14 @@ export function addToHead(html, tag) {
 
 // /llms.txt. A fact line is { text, from }: the text must be on the page `from` names, word for word (checked in buildLlms).
 export const LLMS_FACTS = {
-  summary: { text: "A Canadian money app where safe to spend is built around your paydays.", from: "homeMeta" },
+  // landing-understand (2026-12-04): the landing's approved words replaced the four lines these quoted (the old
+  // description's middle sentence, the old subline and two old screenshot captions), so these quote the words that
+  // replaced them, word for word: the description's second sentence, the Safe to spend card, two store captions.
+  summary: { text: "See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting.", from: "homeMeta" },
   does: [
-    { label: "Safe to spend until payday", text: "flourish accounts for bills due before payday, your minimum debt payments, a buffer and a savings amount, then shows what's safe to spend. You can see how it adds up.", from: "home" },
-    { label: "Bills and paydays", text: "Every bill and payday, up to 90 days ahead", from: "home" },
-    { label: "Money meeting", text: "A 15-minute weekly money meeting", from: "home" },
+    { label: "Safe to spend until payday", text: "Know what's safe to spend before your next payday. It accounts for bills due before payday, minimum debt payments, a spending buffer and a savings amount.", from: "home" },
+    { label: "Bills and paydays", text: "See your balance on bill days and paydays", from: "home" },
+    { label: "Money meeting", text: "A weekly 15-minute money meeting", from: "home" },
     { label: "What the money meeting is", text: "A short, structured check-in on the week: what went well, what changed, what is coming. Flourish writes the agenda from your numbers, and you and your coach work through it.", from: "support" },
     { label: "What-If Simulator", text: "Test a decision, like a big purchase or an extra debt payment, and see the result before you commit.", from: "home" },
     { label: "AI Coach", text: "The coach explains the numbers flourish calculates and your options, and leaves the decisions to you. It isn't a licensed adviser.", from: "home" },

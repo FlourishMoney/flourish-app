@@ -27,7 +27,10 @@ const { execFileSync } = require("child_process");
 const ROOT = path.join(__dirname, "..");
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml",
   ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon" };
-const CAPTIONS = ["Safe to spend until payday", "Every bill and payday, up to 90 days ahead", "A 15-minute weekly money meeting", "Tap safe to spend to see the math"];
+// The strip's captions: the 1.1.9 App Store set, in its upload order (landing-understand, 2026-12-04).
+const CAPTIONS = ["Understand your money, not just track it", "Tap any number to see how it was worked out", "An AI coach that explains your numbers",
+  "A weekly 15-minute money meeting", "See how your balance could change over 90 days", "See your balance on bill days and paydays",
+  "See how extra payments could change your payoff date", "Know what's due before payday"];
 
 (async () => {
   const t = create();
@@ -212,7 +215,7 @@ const CAPTIONS = ["Safe to spend until payday", "Every bill and payday, up to 90
   // Visitors could not tell there were several videos or that they had sound. Now: a subline that says
   // both, one player with a "Play with sound" button over the first frame (no autoplay), and a tile per
   // video with its name and length. A tap plays with sound and shows a sound control.
-  const SERIES = [["overview", "Overview", 30], ["getting-started", "Getting started", 30], ["today", "Today", 30], ["decisions", "Decisions", 23], ["watch", "Watch", 22], ["do", "Do", 24], ["learn", "Learn", 17], ["meet", "Meet", 23]];
+  const SERIES = [["overview", "Overview", 30], ["getting-started", "Getting started", 27], ["today", "Today", 30], ["decisions", "Decisions", 23], ["watch", "Watch", 22], ["do", "Do", 24], ["learn", "Learn", 17], ["meet", "Meet", 23]];
   for (const [w, h, cols] of [[390, 844, 2], [1440, 900, 4]]) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, ...(w < 768 ? { isMobile: true, hasTouch: true } : {}) });
     const page = await ctx.newPage(); page.setDefaultTimeout(15000);
@@ -291,8 +294,8 @@ const CAPTIONS = ["Safe to spend until payday", "Every bill and payday, up to 90
       `6c the main button, the price box and the demo button sit inside the ${m.pad}px side padding, and nothing scrolls sideways`);
     t.ok(p.demo.height >= 48 && p.demo.top > p.box.bottom, `6d the demo button is under the price box, at least 48px tall (${Math.round(p.demo.width)} x ${Math.round(p.demo.height)})`);
     t.ok(p.input === null, "6e no email box in the price box: the founding list form is gone (2026-10-29)");
-    t.ok(/^Know what's safe to spend <em>until payday\.<\/em>$/.test(m.h1) && m.emStyle === "italic" && /rgb\(46, 139, 46\)/.test(m.emColor) && /Playfair Display/.test(m.h1Font),
-      "6f the H1, word for word, with \"until payday.\" in the serif italic green");
+    t.ok(/^Understand your money, <em>not just track it\.<\/em>$/.test(m.h1) && m.emStyle === "italic" && /rgb\(46, 139, 46\)/.test(m.emColor) && /Playfair Display/.test(m.h1Font),
+      "6f the H1, word for word (2026-12-04), with \"not just track it.\" in the serif italic green");
     t.eq(m.cardSrc, "/app-screens/hero-card.jpg", "6g the card is the crop of the real capture");
     await ctx.close();
   }

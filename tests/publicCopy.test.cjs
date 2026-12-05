@@ -101,10 +101,17 @@ const FORBIDDEN = [
     t.eq(htmlHits, [], "index.html's readable copy makes no browser, download or PWA claim");
     // The meta names themselves are untouched: they configure the iOS shell.
     t.ok(/name="apple-mobile-web-app-capable"/.test(html), "…and the standard apple-mobile-web-app-capable meta is still there");
-    // The trial-first landing's link previews (approved Oct 22), word for word.
-    const D = "Know what's safe to spend until payday. A Canadian money app where safe to spend is built around your paydays. Every feature free for 14 days.";
+    // The landing's link previews, word for word. Since 2026-12-04 (landing-understand, Amanda's words) they are the
+    // new H1 and subhead; before that, the trial-first lines approved Oct 22.
+    // index.html carries the switch-off sentence; with TRIAL_PLAN_FIRST on (live) the build ends both with the free plan's
+    // sentence instead (scripts/trial-first-meta.mjs, tests/trialSwitchWords and freeV1Words 2p).
+    const D = "Understand your money, not just track it. See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting. Every feature free for 14 days.";
     const meta = (attr, key) => ((html.match(new RegExp(`<meta ${attr}="${key}" content="([^"]*)"`)) || [])[1] || "").replace(/&#39;/g, "'");
     t.eq([meta("name", "description"), meta("property", "og:description")], [D, D], "2b the meta description and og:description, word for word");
+    // 2c (PR #168 round 1): the page title and both link-preview titles, exactly (one of each, nothing else in them).
+    const TITLE = "flourish: Understand your money";
+    t.eq([title, meta("property", "og:title"), meta("name", "twitter:title")], [TITLE, TITLE, TITLE], "2c <title>, og:title and twitter:title are exactly \"flourish: Understand your money\"");
+    t.eq([(html.match(/<title>/g) || []).length, (html.match(/property="og:title"/g) || []).length, (html.match(/name="twitter:title"/g) || []).length], [1, 1, 1], "2c2 …each once");
     t.eq([meta("property", "og:image"), meta("name", "twitter:image"), meta("name", "twitter:card")],
       ["https://flourishmoney.app/app-screens/hero-card.jpg", "https://flourishmoney.app/app-screens/hero-card.jpg", "summary_large_image"],
       "2c og:image and twitter:image are the sample card's absolute URL, and the card is summary_large_image");
@@ -114,8 +121,9 @@ const FORBIDDEN = [
   // ── 2e. the trial-first landing's new lines (approved Oct 22) keep the copy rules ──────────────
   {
     const app = fs.readFileSync(path.join(REPO, "src", "App.jsx"), "utf8");
-    const NEW_LINES = ["Know what's safe to spend", "until payday.",
-      "Rent, hydro, the Visa minimum, takeout tonight? flourish accounts for bills due before payday, your minimum debt payments, a buffer and a savings amount, then shows what's safe to spend. You can see how it adds up.",
+    // 2026-12-04 (landing-understand): the H1 and the subhead are Amanda's new words; the other lines are unchanged.
+    const NEW_LINES = ["Understand your money, ", "not just track it.",
+      "See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting.",
       "Try flourish free for 14 days", "Every feature free for 14 days. Also on iPhone and Android.", "Email address", "More videos"];
     t.ok(NEW_LINES.every(l => app.includes(l)), "2e every new landing line is in the page, word for word");
     // 2026-10-29 (Amanda): the founding list form, and its two lines, are gone.

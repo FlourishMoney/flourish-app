@@ -119,8 +119,9 @@ function checkLd(blocks, visibleText) {
   const homeText = textOf(home);
   t.ok(textOf(shell).length < 100, `1a before: the shell's text is the title alone (${textOf(shell).length} characters)`);
   t.ok(homeText.length > 2000, `1b after: the home page's HTML holds ${homeText.length} characters of text`);
-  for (const said of ["Know what's safe to spend until payday.", "flourish accounts for bills due before payday, your minimum debt payments, a buffer and a savings amount, then shows what's safe to spend.",
-    "Every bill and payday, up to 90 days ahead", "A 15-minute weekly money meeting", "Why flourish", "Built in Canada", "flourish is operated by GrowSmart Inc."]) {
+  // 2026-12-04 (landing-understand): the H1 and the subhead are Amanda's new words.
+  for (const said of ["Understand your money, not just track it.", "See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting.",
+    "See your balance on bill days and paydays", "A weekly 15-minute money meeting", "Why flourish", "Built in Canada", "flourish is operated by GrowSmart Inc."]) {
     t.ok(homeText.includes(said), `1c the HTML says "${said.slice(0, 60)}"`);
   }
   t.ok(home.includes('<div id="root"><div data-prerender="">') && !/<div data-prerender="">[\s\S]*<script/.test(home.split("</head>")[1].split('<script type="module"')[0]), "1d the words sit in #root, in the copy, with no script of their own");
@@ -189,7 +190,8 @@ function checkLd(blocks, visibleText) {
   // ── 4. /llms.txt ──────────────────────────────────────────────────────────────────────────────
   const llms = file("llms.txt");
   t.ok(llms.startsWith("# flourish Money\n\n> ") && llms.includes("Who it's for: Canadian households."), "4a it says what flourish is and who it is for");
-  for (const said of ["what's safe to spend", "Every bill and payday", "money meeting"]) t.ok(llms.includes(said), `4b it says what it does: ${said}`);
+  // 2026-12-04: the strip's captions are the 1.1.9 store captions, so the bills-and-paydays fact quotes the new one.
+  for (const said of ["what's safe to spend", "bill days and paydays", "money meeting"]) t.ok(llms.includes(said), `4b it says what it does: ${said}`);
   t.ok(llms.includes(`(${APP_STORE})`) && llms.includes(`(${PLAY})`), "4c it links both store pages");
   for (const g of published) t.ok(llms.includes(`[${g.title}](${SITE}/guides/${g.slug}/)`), `4d it links the guide ${g.slug}`);
   t.ok(!/—/.test(llms), "4e no em dash");
@@ -197,8 +199,8 @@ function checkLd(blocks, visibleText) {
   // They are the only exceptions, word for word; anything else that promotes a web app still fails.
   t.ok(llms.includes(SEO.LLMS_APPROVED.where) && llms.includes(SEO.LLMS_APPROVED.pricing), "4f0 the two approved lines that name the browser and the website");
   t.ok(!/browser|home screen|web app|sign up on the website/i.test(llms.replace(SEO.LLMS_APPROVED.where, "").replace(SEO.LLMS_APPROVED.pricing, "")), "4f beyond them it promotes no web app: the way in is the stores");
-  const pages = { home: homeText, support: supportText, homeMeta: "A Canadian money app where safe to spend is built around your paydays." };
-  t.throws(() => SEO.buildLlms({ pages: { ...pages, home: homeText.replace("Every bill and payday", "Each bill") }, guides: [] }), "4g a fact that is not on its page stops the build");
+  const pages = { home: homeText, support: supportText, homeMeta: "Understand your money, not just track it. See what's safe to spend until payday, how the number adds up, and what to talk about at your weekly money meeting. Use the free plan on the website, or a flourish subscription to connect banks." };
+  t.throws(() => SEO.buildLlms({ pages: { ...pages, home: homeText.replace("See your balance on bill days and paydays", "See each bill") }, guides: [] }), "4g a fact that is not on its page stops the build");
   const factLines = llms.split("\n").filter((l) => l.startsWith("- ") && !l.startsWith("- [") && !l.startsWith("- Contact"));
   t.ok(factLines.length >= 9 && factLines.every((l) => { const said = l.replace(/^- [^:]+: /, "").replace(/^- /, ""); return [homeText, supportText].some((p) => p.includes(said) || p.includes(said.replace(/\.$/, ""))); }), "4h every fact line is word for word from the home page or /support");
 
