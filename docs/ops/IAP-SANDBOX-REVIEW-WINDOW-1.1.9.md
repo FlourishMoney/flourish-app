@@ -26,6 +26,7 @@ Amanda's go, 2026-12-04: "Yes: turn on IAP_ACCEPT_SANDBOX in production for the 
   - No server code reports the flag, and a live sandbox check needs a signed-in production account that owns a sandbox purchase.
   - The first live proof is Amanda's own TestFlight 1.1.9 test purchase. "Check again" (or Restore purchases) should now unlock her account.
 - **Not submitted.** iOS 1.1.9 (526918) is uploaded to App Store Connect. Sending it to App Review is Amanda's button.
+- **OFF since 2026-12-07 15:21:31Z** (deploy `6b16cedc3601aecc5857c018`). See "Off" below.
 
 ## When it goes off
 
@@ -39,7 +40,28 @@ Amanda's go, 2026-12-04: "Yes: turn on IAP_ACCEPT_SANDBOX in production for the 
    `netlify api createSiteBuild --data '{"site_id":"<site id>"}'`
    Until that deploy is live, the flag is still on in the running functions.
 4. Check that the new deploy is ready and published, and that `/`, `/app.html`, `/support` and `/privacy` return 200.
-5. Write the date, the time, the deploy id and its rollback here: ______.
+5. Write the date, the time, the deploy id and its rollback here: see "Off" below.
+
+## Off (2026-12-07)
+
+Apple approved 1.1.9 and it has been on the App Store since 2026-12-05 18:26 UTC. Amanda's go, 2026-12-07: "turn the review-window sandbox flag off now".
+
+- **2026-12-07 15:20:44Z: `IAP_ACCEPT_SANDBOX` unset in Production.**
+  - Read back: no value in production, deploy-preview, branch-deploy or dev.
+  - No other variable changed: the 38 other production variables have the same fingerprint before and after.
+- **In effect since 2026-12-07 15:21:31Z.** Production was rebuilt from main `8bdb93c` with `createSiteBuild`. That is the commit that was live, so there is no code change.
+  - New deploy: **`6b16cedc3601aecc5857c018`** (ready, published).
+  - Rollback: **`6b14a42c91859633cc9456be`** (the same commit, built with the flag on).
+  - Same code: the app bundle is `index-D9QLN3vT.js` on both. The `billing`, `revenuecat-webhook` and `trial-plan-first` digests are the same on both, and the functions were deployed again in the new deploy, after the unset.
+- **Pages:** `/`, `/app.html`, `/api/trial-plan-first`, `/support` and `/privacy` return 200. `/get` returns 301 to `/get/`, which returns 200, the same as on the rollback.
+- **Proof it is off:**
+  - The read-back and the build order, the same proof as when it went on.
+  - The live commit's own `acceptSandboxFor` and `storeRowFromSubscriber` were run on a sandbox App Store receipt. With production's environment (no flag), the receipt is refused with reason `"sandbox"`. With `IAP_ACCEPT_SANDBOX=true`, it is accepted.
+  - A live refusal needs a signed-in account with a sandbox purchase. The account below gives that proof at its next sync.
+- **Accepted as sandbox while it was on (2026-12-04 16:12Z to 2026-12-07 15:21Z), read only:**
+  - `ff2e6826-…` (full id in the ops report, not in the repo): first written 2026-12-04 16:34 UTC, `founding_annual` on the App Store. It renewed in the sandbox on 12-05, 12-06 and 12-07 (last 15:16 UTC). It has no production store milestone and no founding seat, and it signed in with Apple (account from 2026-11-19). Most likely Amanda's own TestFlight test.
+  - No other account. The only other store row in the window, `ed44a006-…` (2026-12-07 05:12 UTC, monthly trial), is a production purchase: it has a production `store_trial` milestone. There are no RevenueCat deliveries for deleted accounts, and the App Review account has none in the window.
+  - Still `active` until its next sync (its sandbox renewal, about 2026-12-08 15:15 UTC, or "Check again"). Then it should be refused and set to `canceled`, as described under "After it goes off".
 
 If Apple rejects 1.1.9 and it is sent again, the flag stays on until that later approval. If the review is abandoned, take it off the same day.
 
