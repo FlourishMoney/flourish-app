@@ -86,6 +86,30 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 cd android && ./gradlew assembleDebug        # bundleRelease once signing is configured
 ```
 
+## Every release goes to both stores at the same time
+
+Amanda's rule (2026-12-07): the App Store and Google Play are always on the same version, and they are released together. One store never ships a version the other doesn't have.
+
+It was written after iOS 1.1.9 (526918) had been live since 2026-12-05 while Google Play was still on 1.1.7 (versionCode 31). Android 1.1.8 never reached production.
+
+For every release:
+
+1. **Build both from one commit.** Make the iOS build and the Android bundle from the same store branch and commit, and record the commit with both build numbers.
+   - Before upload, check that the web files inside the AAB (`base/assets/public`) are byte-identical to the iOS archive's `App.app/public`.
+   - 1.1.9 is the example: vc34 and 526918 matched on all 31 files, both stamped `f87b780`.
+2. **Upload both.**
+   - iOS goes to App Store Connect, then to TestFlight.
+   - The AAB goes to Play internal testing.
+3. **Same What's New, word for word.** The App Store "What's New" and the Play release notes (`<en-CA>`) are the same approved text.
+4. **Submit both for review on the same day.** The Play production release is Canada only, at 100% unless Amanda says otherwise.
+5. **Release together.**
+   - App Store: manual release, after both stores have approved.
+   - Play: managed publishing decides whether an approved update goes live by itself. Amanda's decision of 2026-12-07 is OFF.
+   - If one store approves first, say so, and do not hold or release the other without Amanda's word.
+6. **Listings move together.** A change to the subtitle or short description, the screenshots or the description is made in both stores. Public words need ChatGPT and Grok at 100 first.
+
+Before submitting to Play, open Publishing overview and read the quick checks. An incomplete account or App content item, such as the app-level trader status declaration, blocks "Send for review". That is Amanda's to fill in.
+
 ## Still outstanding
 
 1. **iOS signing.** The Release build above is unsigned. To run on a device: open
